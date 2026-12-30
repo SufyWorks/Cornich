@@ -1,0 +1,16 @@
+{
+  "name": "corniche",
+  "version": "1.0.0",
+  "private": true,
+  "author": "SufyWorks",
+  "description": "Corniche, a 3D driving game in the browser by SufyWorks",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild js/main.js --bundle --format=esm --minify --target=es2020 --alias:three=./node_modules/three/build/three.module.js --alias:three/addons=./node_modules/three/examples/jsm --outfile=dist/game.js",
+    "start": "npx --yes serve ."
+  },
+  "devDependencies": {
+    "esbuild": "^0.21.0",
+    "three": "0.165.0"
+  }
+}
