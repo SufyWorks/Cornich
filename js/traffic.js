@@ -166,6 +166,7 @@ export function makeLife(scene, R, opts = {}) {
   const update = (dt, player, camF, density = 1) => {
     if (dt <= 0) return; night = shared.uNight ? shared.uNight.value : 0;
     const px = player.x, pz = player.z, want = Math.round(MAXC * Math.max(0, Math.min(1, density)));
+    if (want === 0 && cars.length) { for (const c of cars) if (c.J && c.J.node.busy === c) c.J.node.busy = null; cars.length = 0; }   // the road is closed for a run
     // keep the count up near the player, drop cars that are far away
     for (let i = cars.length - 1; i >= 0; i--) { const c = cars[i], d = Math.hypot(c.x - px, c.z - pz); if (d > 520 || (c.state === 'wreck' && c.age > 25 && d > 60)) { if (c.J && c.J.node.busy === c) c.J.node.busy = null; cars.splice(i, 1); } }
     let n = 0; while (cars.length < want && n++ < 4) if (!spawn(px, pz, camF, cars.length < want * .5 && !update.filled)) break;

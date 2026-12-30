@@ -77,13 +77,12 @@ export function makeEvents(ctx) {
   const routeDefs = [];
   const add = (id, name, desc, pts, avgGold) => { if (!pts || pts.length < 10) return; let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
     const cps = []; let acc = 0; for (let i = 1; i < pts.length; i++) { acc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z); if (acc > 140 || i === pts.length - 1) { acc = 0; cps.push(pts[i]); } }
-    const gold = L / (avgGold / 3.6); routeDefs.push({ lane: id === 'climb' ? 1.8 : id === 'hwy' ? 3.8 : 3.4, id, name, desc, start: pts[0], dir: pts[3], cps, pts, L, target: { gold, silver: gold * 1.18, bronze: gold * 1.4 } }); };
-  { const b = longest('blvd', 0), b2 = longest('blvd', 1), mtn = R.roads.find(r => r.C && r.e && r.e.name === 'mountain'), hwy = R.roads.find(r => r.C && r.type === 'hwy'), b3 = longest('blvd', 4);
-    if (b) add('east', 'East Boulevard', 'A flat-out run down the eastern boulevard', roadPts(b, .02, .98), 118);
-    if (b2) add('coast', 'Coast Run', 'Along the west coast, sea on one side', roadPts(b2, .98, .02), 112);
-    if (mtn) { const C = mtn.C; let top = 0; for (let i = 0; i < C.length; i++) if (C[i].h > C[top].h) top = i; add('climb', 'Mountain Hill Climb', 'From the foot of the mountain to the top, every hairpin', roadPts(mtn, 0, top / C.length), 78); }
-    if (hwy) add('hwy', 'Highway Sprint', 'Three kilometres of viaduct, as fast as you dare', roadPts(hwy, .02, .47, 10), 175);
-    if (b3) add('sea', 'Seafront Dash', 'A short blast past the palms and the beach clubs', roadPts(b3, .02, .98), 105); }
+    const gold = L / (avgGold / 3.6); routeDefs.push({ lane: 1.8, id, name, desc, start: pts[0], dir: pts[3], cps, pts, L, target: { gold, silver: gold * 1.18, bronze: gold * 1.4 } }); };
+  { const cor = R.corniche;
+    if (cor) { const C = cor.C, E = R.L.C.coast[R.L.C.coast.length - 1]; let bi = 0, bd = 1e9; C.forEach((c, i) => { const d = Math.hypot(c.x - E[0], c.z - E[1]); if (d < bd) { bd = d; bi = i; } }); const f = bi / C.length;
+      add('full', 'Corniche Road', 'Marina to the summit: the whole coast, then every hairpin', roadPts(cor, .003, .997), 78);
+      add('coast', 'Coast Road', 'Marina to Porto, over both headlands', roadPts(cor, .003, f), 96);
+      add('climb', 'Mountain Climb', 'From the harbour at Porto to the top of the mountain', roadPts(cor, f, .997), 72); } }
   for (const r of routeDefs) r.marker = startMarker(r.start.x, r.start.z, r.start.h, 0xffd60a);
 
   // ---------- checkpoint gates (one shared set, shown during a run) ----------
@@ -118,7 +117,7 @@ export function makeEvents(ctx) {
     const lt = new THREE.Mesh(new THREE.BoxGeometry(1.4, .1, .06), glow(0xff2020, .9)); lt.position.set(0, .82, -STYLES[r.style].L / 2 - .02); m.add(lt); return m; });
   const ghostMat = new THREE.MeshBasicMaterial({ color: 0x66e0ff, transparent: true, opacity: .32, depthWrite: false }), ghost = new THREE.Mesh(bodyGeo(STYLES.hatch), ghostMat); ghost.visible = false; ghost.renderOrder = 4; group.add(ghost);
   const obstacles = [], T0 = {};
-  const lanesFor = d => d.id === 'climb' ? [-1.5, 1.5, 0] : d.id === 'hwy' ? [3, 6, 9] : [2.2, 5.4, 3.8];
+  const lanesFor = d => [-1.5, 1.5, 0];
   const fireworks = (x, y, z) => { const cols = [[1, .85, .2], [1, .3, .3], [.4, .8, 1], [.6, 1, .5], [1, .5, 1]]; for (let k = 0; k < 7; k++) setTimeout(() => { if (!ctx.fx) return; const c = cols[k % cols.length], bx = x + (Math.random() - .5) * 30, by = y + 25 + Math.random() * 20, bz = z + (Math.random() - .5) * 30;
       for (let i = 0; i < 70; i++) { const u = Math.random() * 2 - 1, a = Math.random() * 6.28, r = Math.sqrt(1 - u * u), sp = 9 + Math.random() * 5; ctx.fx.sparks.emit(bx, by, bz, Math.cos(a) * r * sp, u * sp, Math.sin(a) * r * sp, 1.4 + Math.random() * .6, .35, -.1, c[0], c[1], c[2], 1, .96, 4); }
       ctx.sfx && ctx.sfx('pop'); }, k * 330); };
@@ -127,13 +126,13 @@ export function makeEvents(ctx) {
   const startRun = (def, mode = 'race') => {
     if (card.close) card.close();   // a results card from the last run never sits over the new one
     if (job) endJob(false); if (run) endRun(false);
-    prep(def); const car = ctx.car(), lanes = lanesFor(def), me = def.id === 'climb' ? 1.5 : def.lane || 3.4;
+    prep(def); const car = ctx.car(), lanes = lanesFor(def), me = 1.5;
     const S = along(def, 0, me, {}); car.place(S.x, S.z, S.yaw, S.h); car.vel.set(0, 0, 0); if (car.w) car.w.set(0, 0, 0); if (car.setMode) car.setMode('D');
     const k0 = def.prof.T / (def.target.gold * 1);   // rivals' pace relative to the racing line, calibrated to the gold time
     run = { def, mode, t: 0, k: 0, state: 'count', count: 3.6, off: 0, si: 0, rec: [], recT: 0, splits: [], pos: 1,
       rivals: mode === 'race' ? RIVALS.map((r, i) => ({ ...r, i, s: [22, 15, 8][i], lane: lanes[i], lat: lanes[i], v: 0, k: k0 / r.f, hitT: 0, done: 0, ob: { x: 0, z: 0, y: 0, yaw: 0, hw: .92, hl: 2.3, mass: 1450, vel: { x: 0, z: 0 } } })) : [] };
     const gh = P.ev.ghost && P.ev.ghost[def.id]; run.ghost = mode === 'trial' && gh ? gh : null;
-    ctx.freeze(true); showGates(); def.marker.visible = false; ctx.traffic && ctx.traffic(.25);
+    ctx.freeze(true); showGates(); def.marker.visible = false; ctx.traffic && ctx.traffic(0);
     timerEl.style.display = 'flex'; timerEl.querySelector('.name').textContent = def.name + (mode === 'race' ? '' : ' · Time trial'); ctx.snapCamera && ctx.snapCamera();
     $('#evLights').style.display = 'flex'; $('#evLights').className = ''; ctx.music && ctx.music.start(); ctx.onRun && ctx.onRun(true); renderTab();
   };
@@ -191,7 +190,7 @@ export function makeEvents(ctx) {
         // pull out to overtake the player when close behind
         const dxp = x - PS.x, dzp = z - PS.z, alongP = dxp * Math.sin(PS.yaw) + dzp * Math.cos(PS.yaw), sideP = dxp * Math.cos(PS.yaw) - dzp * Math.sin(PS.yaw);
         // racecraft: pull out to pass you when close behind, and leave a car's width when side by side
-        const halfW = d.id === 'climb' ? 3 : d.id === 'hwy' ? 7 : 8.5, myLat = rv.lat - sideP;
+        const halfW = 3, myLat = rv.lat - sideP;
         let want = rv.lane;
         if (alongP > -6 && alongP < 16 && Math.abs(sideP) < 2.7) want = myLat + (sideP > 0 ? -2.7 : 2.7);
         want = Math.max(-halfW + 1.2, Math.min(halfW - 1.2, want)); if (Math.abs(want - myLat) < 2.5) want = myLat + (want >= myLat ? 2.7 : -2.7);
@@ -229,7 +228,7 @@ export function makeEvents(ctx) {
   tab.addEventListener('click', e => { const b = e.target.closest('button[data-a]'); if (!b) return; const a = b.dataset.a, d = routeDefs.find(r => r.id === b.dataset.id);
     if (a === 'toggle') { P.ev.tabOpen = !P.ev.tabOpen; save(); }
     else if (a === 'race' || a === 'trial') ctx.fade(() => startRun(d, a), d.name);
-    else if (a === 'go') ctx.fade(() => { prep(d); const S = along(d, -14, d.id === 'climb' ? 1.5 : d.lane || 3.4, {}), car = ctx.car(); car.place(S.x, S.z, S.yaw, S.h); car.vel.set(0, 0, 0); }, d.name);
+    else if (a === 'go') ctx.fade(() => { prep(d); const S = along(d, -14, 1.5, {}), car = ctx.car(); car.place(S.x, S.z, S.yaw, S.h); car.vel.set(0, 0, 0); }, d.name);
     else if (a === 'job') { if (job) endJob(false, ''); else newJob(); } else if (a === 'quit' && run) { endRun(false); toast('Run cancelled', ''); }
     renderTab(); b.blur(); });
   // ---------- delivery jobs ----------

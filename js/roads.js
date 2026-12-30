@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { TEX } from './mats.js';
 import { shared } from './env.js';
-import { natural, heightAt, coastZ, stampRoads } from './terrain.js';
+import { natural, heightAt, coastZ, stampRoads, cliffK, VILLAGES, SUMMIT, landDist } from './terrain.js';
 
 // ---------- cross-sections (metres) ----------
 // type: 0 highway carriageway (one-way, 3 lanes), 1 boulevard (2+2 with painted median), 2 street (1+1), 3 ramp (one lane), 4 country road (1+1)
@@ -76,96 +76,79 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 
 // ---------- the layout ----------
 // game coords: x east, z south. Right-hand traffic.
+// ---------- the one road: the coast from Marina to Porto, then up the mountain ----------
+// The coast stretch is drawn from the shoreline: about 95 m inland through the villages, 45 m back from the edge on the
+// headlands, 60 m elsewhere. The climb is planned over the hillside (planLeg) so the grade stays drivable and the
+// hairpins fall where the ground asks for them.
+export function corridor() {
+  const off = x => { let o = 62 - 20 * cliffK(x); for (const v of VILLAGES) o += 34 * Math.exp(-(((x - v.x) / (v.r * .8)) ** 2)); return o; };
+  const coast = []; for (let x = -1900; x <= 1330; x += 30) coast.push([x, coastZ(x) - off(x)]);
+  // smooth the line a little so the small wiggles of the shore don't become wiggles in the road
+  for (let it = 0; it < 4; it++) for (let i = 1; i < coast.length - 1; i++) coast[i][1] = (coast[i - 1][1] + coast[i][1] * 2 + coast[i + 1][1]) / 4;
+  const S = 16, x0 = 380, z0 = -1880, nx = Math.ceil((1960 - x0) / S), nz = Math.ceil((1100 - z0) / S), h = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = natural(x0 + i * S, z0 + j * S);
+  for (let it = 0; it < 3; it++) { const c = h.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { let s = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) s += c[(j + b) * nx + i + a]; h[j * nx + i] = s / 9; } }
+  const A = coast[coast.length - 1], P = coast[coast.length - 2], dir = (() => { const a = Math.atan2(A[1] - P[1], A[0] - P[0]); let best = 0, bd = 9; for (let d = 0; d < 16; d++) { const [u, v] = DIRS[d], e = Math.abs(Math.atan2(Math.sin(Math.atan2(v, u) - a), Math.cos(Math.atan2(v, u) - a))); if (e < bd) { bd = e; best = d; } } return best; })();
+  const up = planLeg({ nx, nz, x0, z0, S, h }, A, [SUMMIT.x, SUMMIT.z], dir, .2);
+  let pts = up ? up.map(p => [p[0], p[1]]) : [A, [SUMMIT.x, SUMMIT.z]];
+  for (let it = 0; it < 3; it++) { const o = [pts[0]]; for (let q = 0; q < pts.length - 1; q++) { const a = pts[q], b = pts[q + 1]; o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } o.push(pts[pts.length - 1]); pts = o; }
+  const climb = []; let acc = 0; for (let q = 1; q < pts.length; q++) { acc += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); if (acc >= 14) { climb.push(pts[q]); acc = 0; } }
+  return { coast, climb: climb.filter(p => Math.hypot(p[0] - A[0], p[1] - A[1]) > 25), ok: !!up };
+}
+// a grid of smoothed natural heights for the route planner
+function planGrid(x0, z0, x1, z1, S = 16) {
+  const nx = Math.ceil((x1 - x0) / S), nz = Math.ceil((z1 - z0) / S), h = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = natural(x0 + i * S, z0 + j * S);
+  for (let it = 0; it < 3; it++) { const c = h.slice(); for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { let s = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) s += c[(j + b) * nx + i + a]; h[j * nx + i] = s / 9; } }
+  return { nx, nz, x0, z0, S, h };
+}
+// smooth a planned grid path (corner cutting) and space its points about 14 m apart
+function smoothPlan(pts, from, to) {
+  for (let it = 0; it < 3; it++) { const o = [pts[0]]; for (let q = 0; q < pts.length - 1; q++) { const a = pts[q], b = pts[q + 1]; o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } o.push(pts[pts.length - 1]); pts = o; }
+  const out = [from]; let acc = 0; for (let q = 1; q < pts.length; q++) { acc += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); if (acc >= 14) { out.push(pts[q]); acc = 0; } }
+  const keep = out.filter((p, i) => i === 0 || (Math.hypot(p[0] - from[0], p[1] - from[1]) > 20 && Math.hypot(p[0] - to[0], p[1] - to[1]) > 20)); keep.push(to); return keep;
+}
+const dirIndex = (dx, dz) => { const a = Math.atan2(dz, dx); let best = 0, bd = 9; for (let d = 0; d < 16; d++) { const [u, v] = DIRS[d], e = Math.abs(Math.atan2(Math.sin(Math.atan2(v, u) - a), Math.cos(Math.atan2(v, u) - a))); if (e < bd) { bd = e; best = d; } } return best; };
+
+// The network: the corniche cut at five junctions, an inland "old road" through the valley that meets the climb
+// halfway up, and spurs to the cove beach, the lighthouse, along Porto's quay and to a campsite in the forest.
+export const PLACES2 = [];   // dead ends and other places worth driving to: { name, x, z, kind }
 export function layout() {
-  const nodes = new Map(), edges = [];
+  const nodes = new Map(), edges = [], C = corridor(), P = [...C.coast, ...C.climb];
   const node = (id, x, z) => { if (!nodes.has(id)) nodes.set(id, { id, x, z, h: 0, arms: [] }); return nodes.get(id); };
-  const edge = (type, a, b, mid = [], opt = {}) => { const A = nodes.get(a), B = nodes.get(b); edges.push({ type, a, b, ctrl: [[A.x, A.z], ...mid, [B.x, B.z]], ...opt }); };
-  const BX = [-800, -300, 300, 800], WX = -1300, EX = 1300, NZ = -1000, EZ = [-150, 400], HZ = -600;
-  const corZ = x => coastZ(x) - 78;                       // the coastal boulevard runs just inland of the shore
-  // the ring: north road, west and east sides, and the coastal boulevard as its south side
-  const ring = [];
-  for (let x = WX + 160; x <= EX - 160; x += 80) ring.push([x, NZ]);
-  for (let k = 1; k < 4; k++) { const a = -Math.PI / 2 + k / 4 * Math.PI / 2; ring.push([EX - 160 + Math.cos(a) * 160, NZ + 160 + Math.sin(a) * 160]); }
-  for (let z = NZ + 160; z <= corZ(EX) - 140; z += 80) ring.push([EX, z]);
-  for (let x = EX - 100; x >= WX + 100; x -= 40) ring.push([x, corZ(x)]);
-  for (let z = corZ(WX) - 140; z >= NZ + 160; z -= 80) ring.push([WX, z]);
-  for (let k = 1; k < 4; k++) { const a = Math.PI + k / 4 * Math.PI / 2; ring.push([WX + 160 + Math.cos(a) * 160, NZ + 160 + Math.sin(a) * 160]); }
-  const dense = catmull(ring, 2, true);
-  const onRing = id => { const n = nodes.get(id); let bi = 0, bd = 1e9; dense.forEach((p, i) => { const d = Math.hypot(p[0] - n.x, p[1] - n.z); if (d < bd) { bd = d; bi = i; } }); n.x = dense[bi][0]; n.z = dense[bi][1]; return bi; };
-  // grid nodes
-  for (const x of BX) { node(`n${x}`, x, NZ); node(`s${x}`, x, corZ(x)); for (const z of EZ) node(`g${x},${z}`, x, z); }
-  for (const z of EZ) { node(`w${z}`, WX, z); node(`e${z}`, EX, z); }
-  node('mW', WX, -700); node('mE', -560, NZ); node('cA', EX, 150); node('cB', EX, 760);
-  // roundabout at (-300, 400)
-  const RB = { x: -300, z: 400, r: 34 };
-  nodes.delete('g-300,400');
-  for (const [k, a] of [['E', 0], ['S', Math.PI / 2], ['W', Math.PI], ['N', -Math.PI / 2]]) node(`rb${k}`, RB.x + Math.cos(a) * RB.r, RB.z + Math.sin(a) * RB.r);
-  const arc = (a0, a1) => { const o = []; for (let k = 1; k < 8; k++) { const a = a0 + (a1 - a0) * k / 8; o.push([RB.x + Math.cos(a) * RB.r, RB.z + Math.sin(a) * RB.r]); } return o; };
-  edge('ramp', 'rbE', 'rbN', arc(0, -Math.PI / 2), { rb: true }); edge('ramp', 'rbN', 'rbW', arc(-Math.PI / 2, -Math.PI), { rb: true });
-  edge('ramp', 'rbW', 'rbS', arc(-Math.PI, -Math.PI * 1.5), { rb: true }); edge('ramp', 'rbS', 'rbE', arc(Math.PI / 2, 0), { rb: true });
-  // N-S boulevards (the ones at +-800 carry the interchange nodes either side of the highway)
-  for (const x of BX) {
-    const seq = [`n${x}`, ...(Math.abs(x) === 800 ? [`ia${x}`, `ib${x}`] : []), ...EZ.map(z => `g${x},${z}`), `s${x}`];
-    if (Math.abs(x) === 800) { node(`ia${x}`, x, HZ - 150); node(`ib${x}`, x, HZ + 150); }
-    for (let i = 0; i < seq.length - 1; i++) {
-      const a = seq[i], b = seq[i + 1];
-      if (x === -300 && a === 'g-300,-150') { edge('blvd', a, 'rbN'); continue; }
-      if (x === -300 && a === 'g-300,400') { edge('blvd', 'rbS', b); continue; }
-      edge('blvd', a, b);
-    }
-  }
-  for (const z of EZ) {
-    const seq = [`w${z}`, ...BX.map(x => `g${x},${z}`), `e${z}`];
-    for (let i = 0; i < seq.length - 1; i++) {
-      const a = seq[i], b = seq[i + 1];
-      if (z === 400 && b === 'g-300,400') { edge('blvd', a, 'rbW'); continue; }
-      if (z === 400 && a === 'g-300,400') { edge('blvd', 'rbE', b); continue; }
-      edge('blvd', a, b);
-    }
-  }
-  // the ring, split at every node on it
-  { const ids = [...nodes.values()].filter(n => /^(n|s|w|e)[-0-9]/.test(n.id) || ['mW', 'mE', 'cA', 'cB'].includes(n.id)).map(n => n.id);
-    const at = ids.map(id => ({ id, i: onRing(id) })).sort((a, b) => a.i - b.i);
-    for (let k = 0; k < at.length; k++) { const A = at[k], B = at[(k + 1) % at.length], pts = []; for (let i = A.i; ; i = (i + 1) % dense.length) { pts.push(dense[i]); if (i === B.i) break; }
-      edges.push({ type: 'blvd', a: A.id, b: B.id, dense: pts, palms: nodes.get(A.id).z > 600 && nodes.get(B.id).z > 600 }); } }
-  // side streets: two districts on a 100 m grid between the boulevards
-  for (const [x0, x1] of [[-800, -300], [-300, 300], [300, 800]]) {   // downtown too: blocks of about 100 x 137 m
-    const xs = [], zs = [-12.5, 125, 262.5]; for (let x = x0 + 100; x < x1; x += 100) xs.push(x);
-    for (const x of xs) { for (const z of zs) node(`d${x},${z}`, x, z); node(`d${x},-150`, x, -150); node(`d${x},400`, x, 400); }
-    for (const z of zs) { node(`d${x0},${z}`, x0, z); node(`d${x1},${z}`, x1, z); }
-    for (const x of xs) { const seq = [`d${x},-150`, ...zs.map(z => `d${x},${z}`), `d${x},400`]; for (let i = 0; i < seq.length - 1; i++) edge('street', seq[i], seq[i + 1]); }
-    for (const z of zs) { const seq = [`d${x0},${z}`, ...xs.map(x => `d${x},${z}`), `d${x1},${z}`]; for (let i = 0; i < seq.length - 1; i++) edge('street', seq[i], seq[i + 1]); }
-  }
-  { const x0 = -300, x1 = 300, zs = [-520, -415, -320, -235], xs = []; for (let x = x0 + 100; x < x1; x += 100) xs.push(x);
-    for (const z of zs) { node(`d${x0},${z}`, x0, z); node(`d${x1},${z}`, x1, z); for (const x of xs) node(`d${x},${z}`, x, z); }
-    for (const x of xs) node(`d${x},-150`, x, -150);
-    for (const x of xs) { const seq = [...zs.map(z => `d${x},${z}`), `d${x},-150`]; for (let i = 0; i < seq.length - 1; i++) edge('street', seq[i], seq[i + 1]); }
-    for (const z of zs) { const seq = [`d${x0},${z}`, ...xs.map(x => `d${x},${z}`), `d${x1},${z}`]; for (let i = 0; i < seq.length - 1; i++) edge(z === -520 ? 'blvd' : 'street', seq[i], seq[i + 1]); } }
-  splitAt(edges, nodes);
-  // the mountain road: up the west flank in switchbacks, round the summit, down the east side
-  edge('country', 'mW', 'mE', mountainRoute(nodes.get('mW'), nodes.get('mE')), { grade: .12, name: 'mountain', follow: true });
-  // the cliff road: out along the eastern headland and back
-  edge('country', 'cA', 'cB', [[1420, 120], [1560, 200], [1640, 340], [1600, 480], [1520, 560], [1580, 660], [1500, 760], [1400, 790]], { grade: .1 });
-  // ---- highway: one closed one-way loop (eastbound on the south side), on a viaduct across the city ----
-  const off = 1.5 + TYPES.hwy.W / 2, hw = [];
-  for (let x = -1500; x <= 1500; x += 40) hw.push([x, HZ + off]);
-  hw.push([1550, HZ + off + 4], [1610, HZ + off + 22], [1655, HZ + 12], [1660, HZ - 12], [1615, HZ - off - 26], [1550, HZ - off - 4]);
-  for (let x = 1500; x >= -1500; x -= 40) hw.push([x, HZ - off]);
-  hw.push([-1550, HZ - off - 4], [-1610, HZ - off - 22], [-1655, HZ - 12], [-1660, HZ + 12], [-1615, HZ + off + 26], [-1550, HZ + off + 4]);
-  edges.push({ type: 'hwy', dense: catmull(hw, 2, true), closed: true, name: 'highway' });
-  for (const X of [-800, 800]) {
-    const eb = HZ + off, wb = HZ - off, edgeE = HZ + 1.5 + TYPES.hwy.W - 3.2, edgeW = HZ - 1.5 - TYPES.hwy.W + 3.2;
-    const ramp = (pts, a, b, merge) => edges.push({ type: 'ramp', ctrl: pts, a, b, merge });
-    ramp([[X - 480, edgeE], [X - 380, edgeE + 3], [X - 250, eb + 28], [X - 110, HZ + 110], [X - 30, HZ + 150], [X, HZ + 150]], null, `ib${X}`, 'start');
-    ramp([[X, HZ + 150], [X + 30, HZ + 150], [X + 110, HZ + 110], [X + 250, eb + 28], [X + 380, edgeE + 3], [X + 480, edgeE]], `ib${X}`, null, 'end');
-    ramp([[X + 480, edgeW], [X + 380, edgeW - 3], [X + 250, wb - 28], [X + 110, HZ - 110], [X + 30, HZ - 150], [X, HZ - 150]], null, `ia${X}`, 'start');
-    ramp([[X, HZ - 150], [X - 30, HZ - 150], [X - 110, HZ - 110], [X - 250, wb - 28], [X - 380, edgeW - 3], [X - 480, edgeW]], `ia${X}`, null, 'end');
-  }
-  // the highway's height: the ground along it, smoothed hard, plus 7.6 m where it's on the viaduct
-  const hs = []; for (let x = -1800; x <= 1800; x += 10) hs.push(natural(x, HZ));
-  const sm = hs.map((_, i) => { let s = 0, n = 0; for (let k = -14; k <= 14; k++) { const v = hs[i + k]; if (v !== undefined) { s += v; n++; } } return s / n; });
-  const hwyH = x => { const f = (Math.max(-1800, Math.min(1800, x)) + 1800) / 10, i = Math.min(sm.length - 2, Math.floor(f)), u = f - i; return sm[i] * (1 - u) + sm[i + 1] * u + 7.6 * (1 - sstep(1330, 1480, Math.abs(x))); };
-  return { nodes, edges, hwyH, HZ, RB };
+  const nearI = (x, z) => { let b = 0, bd = 1e18; P.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < bd) { bd = d; b = i; } }); return b; };
+  // junctions on the corniche
+  const J = [['jOld', -1380, 1080], ['jCove', -96, 1133], ['jLight', 470, 1300], ['jPorto', 1150, 950], ['jSpring', 1244, -497], ['jFir', 663, -700]].map(([id, x, z]) => ({ id, i: nearI(x, z) })).sort((a, b) => a.i - b.i);
+  node('cStart', ...P[0]); node('cEnd', ...P[P.length - 1]);
+  for (const j of J) node(j.id, ...P[j.i]);
+  const cuts = [{ id: 'cStart', i: 0 }, ...J, { id: 'cEnd', i: P.length - 1 }];
+  for (let k = 0; k < cuts.length - 1; k++) { const a = cuts[k], b = cuts[k + 1]; edges.push({ type: 'country', a: a.id, b: b.id, ctrl: P.slice(a.i, b.i + 1), grade: .12, follow: true, name: 'corniche', seg: k }); }
+  // the old road: planned over the valley from near Marina up to the climb, in two legs that meet at a valley junction
+  const G1 = planGrid(-1900, -1950, 1300, 1180), legs = (from, to, d0, g) => { const up = planLeg(G1, from, to, d0, g); return up && up.map(p => [p[0], p[1]]); };
+  { const A = nodes.get('jOld'), B = nodes.get('jFir'), V = [-640, 260]; node('jValley', V[0], V[1]);
+    const av0 = new Uint8Array(G1.nx * G1.nz), mk = (x, z, r, v) => { const i0 = Math.round((x - G1.x0) / G1.S), j0 = Math.round((z - G1.z0) / G1.S), k = Math.ceil(r / G1.S); for (let j = j0 - k; j <= j0 + k; j++) for (let i = i0 - k; i <= i0 + k; i++) if (i >= 0 && j >= 0 && i < G1.nx && j < G1.nz && Math.hypot(i - i0, j - j0) * G1.S <= r) av0[j * G1.nx + i] = v; };
+    for (const e of edges) for (const p of e.ctrl) mk(p[0], p[1], 50, 1); mk(A.x, A.z, 80, 0); mk(B.x, B.z, 70, 0);
+    const l1 = legs([A.x, A.z - 30], V, dirIndex(0, -1), .2), l2u = planLeg(G1, [V[0] + 20, V[1] - 20], [B.x, B.z + 30], dirIndex(1, -1), .2, av0), l2 = l2u && l2u.map(p => [p[0], p[1]]);
+    if (l1) edges.push({ type: 'country', a: 'jOld', b: 'jValley', ctrl: smoothPlan(l1, [A.x, A.z], V), grade: .13, follow: true, name: 'oldroad' });
+    if (l2) edges.push({ type: 'country', a: 'jValley', b: 'jFir', ctrl: smoothPlan(l2, V, [B.x, B.z]), grade: .13, follow: true, name: 'oldroad' });
+    // the ridge road: from the summit west along the top of the mountain, then down to the valley junction
+    const S = nodes.get('cEnd'), W1 = [-300, -1350];
+    // keep it clear of the roads already planned (blocked within 70 m), except where it has to meet them
+    const av = new Uint8Array(G1.nx * G1.nz), mark = (x, z, r, v) => { const i0 = Math.round((x - G1.x0) / G1.S), j0 = Math.round((z - G1.z0) / G1.S), k = Math.ceil(r / G1.S); for (let j = j0 - k; j <= j0 + k; j++) for (let i = i0 - k; i <= i0 + k; i++) if (i >= 0 && j >= 0 && i < G1.nx && j < G1.nz && Math.hypot(i - i0, j - j0) * G1.S <= r) av[j * G1.nx + i] = v; };
+    for (const e of edges) for (let q = 0; q < e.ctrl.length; q++) mark(e.ctrl[q][0], e.ctrl[q][1], 70, 1);
+    mark(S.x, S.z, 110, 0); mark(V[0], V[1], 120, 0);
+    const legsA = (from, to, d0, g) => { const up = planLeg(G1, from, to, d0, g, av); return up && up.map(p => [p[0], p[1]]); };
+    const r1 = legsA([S.x - 30, S.z + 10], W1, dirIndex(-1, 0), .2), r2 = r1 && legsA([W1[0] - 20, W1[1] + 20], [V[0] - 10, V[1] - 30], dirIndex(-1, 1), .2);
+    if (r1 && r2) { const pts = smoothPlan([...r1, ...r2], [S.x, S.z], V); edges.push({ type: 'country', a: 'cEnd', b: 'jValley', ctrl: pts, grade: .14, follow: true, name: 'ridge' }); } }
+  // spurs: each ends at a place
+  const spur = (from, id, name, kind, pts) => { const A = nodes.get(from), E = pts[pts.length - 1]; node(id, E[0], E[1]); edges.push({ type: 'country', a: from, b: id, ctrl: [[A.x, A.z], ...pts], grade: .16, follow: true, name: 'spur' }); PLACES2.push({ name, x: E[0], z: E[1], kind }); };
+  { const A = nodes.get('jCove'); spur('jCove', 'pCove', 'Cove beach', 'beach', [[A.x - 40, coastZ(A.x - 40) - 20], [A.x - 110, coastZ(A.x - 110) - 16], [A.x - 190, coastZ(A.x - 190) - 16]]); }
+  { const A = nodes.get('jLight'), tx = 400, tz = coastZ(400) - 34; spur('jLight', 'pLight', 'Lighthouse', 'view', [[(A.x + tx) / 2 + 15, (A.z + tz) / 2], [tx, tz]]); }
+  { const A = nodes.get('jPorto'), z0 = coastZ(A.x) - 18; spur('jPorto', 'pQuay', 'Porto harbour quay', 'quay', [[A.x + 8, (A.z + z0) / 2], [A.x + 30, z0], [A.x + 160, coastZ(A.x + 160) - 18], [A.x + 280, coastZ(A.x + 280) - 20]]); }
+  { const A = nodes.get('jSpring'), G = planGrid(900, -1300, 1950, -200), T = [1640, -900];
+    const up = planLeg(G, [A.x + 20, A.z], T, dirIndex(1, -.3), .22);
+    if (up) { node('pCamp', T[0], T[1]); edges.push({ type: 'country', a: 'jSpring', b: 'pCamp', ctrl: smoothPlan(up.map(p => [p[0], p[1]]), [A.x, A.z], T), grade: .15, follow: true, name: 'spur' }); PLACES2.push({ name: 'Forest campsite', x: T[0], z: T[1], kind: 'camp' }); } }
+  return { nodes, edges, C, hwyH: () => 0, HZ: -1e5, RB: null };
 }
 // split any edge whose straight run passes through an existing node (T-junctions on boulevards)
 function splitAt(edges, nodes) {
@@ -206,7 +189,7 @@ export function buildRoads(scene) {
   // heights: every road follows the natural ground (ignoring the river, so crossings become bridges), smoothed,
   // with a grade limit; junctions are levelled; the highway rides its own profile; ramps blend between the two
   const hw = R.roads.find(r => r.type === 'hwy');
-  hw.h = hw.P.map(p => L.hwyH(p[0]));
+  if (hw) hw.h = hw.P.map(p => L.hwyH(p[0]));
   const smooth = (h, P, win) => { const S = cum(P), out = h.slice(); for (let i = 0; i < h.length; i++) { let s = 0, w = 0; for (let k = i; k >= 0 && S[i] - S[k] < win; k--) { s += h[k]; w++; } for (let k = i + 1; k < h.length && S[k] - S[i] < win; k++) { s += h[k]; w++; } out[i] = s / w; } return out; };
   const gradeLimit = (h, P, g) => { const S = cum(P); for (let i = 1; i < h.length; i++) h[i] = Math.min(h[i], h[i - 1] + g * (S[i] - S[i - 1])); for (let i = h.length - 2; i >= 0; i--) h[i] = Math.min(h[i], h[i + 1] + g * (S[i + 1] - S[i])); return h; };
   for (const r of R.roads) {
@@ -235,7 +218,11 @@ export function buildRoads(scene) {
   // junctions: trim each arm back from the node and build a plate with curved corners
   for (const n of nodes.values()) if (n.arms.length >= 2) buildJunction(n, R);
   // meshes
-  for (const r of R.roads) { trimmed(r); if (r.C) for (const c of r.C) c.raised = c.h - heightAt(c.x, c.z) > (r.e && r.e.follow ? 6 : 1.8); }
+  for (const r of R.roads) { trimmed(r); if (r.C) for (const c of r.C) c.raised = c.h - heightAt(c.x, c.z) > (r.e && r.e.follow ? 26 : 1.8); }
+  // the corniche as one road again, its segments end to end, for the events, the jobs and the scenery along it
+  { const segs = R.roads.filter(r => r.e && r.e.name === 'corniche' && r.C).sort((a, b) => a.e.seg - b.e.seg), C = []; let s0 = 0;
+    for (const r of segs) for (const c of r.C) { if (C.length) s0 += Math.hypot(c.x - C[C.length - 1].x, c.z - C[C.length - 1].z); c.s = s0; C.push(c); }
+    R.corniche = { C, W: TYPES.country.W, e: { name: 'corniche' }, len: s0, type: 'country' }; }
   stampRoads(R);
   for (const r of R.roads) if (r.C) for (const c of r.C) c.g = heightAt(c.x, c.z);
   const asph = roadMaterial(), plateMat = plateMaterial();
@@ -253,14 +240,27 @@ export function buildRoads(scene) {
   const decks = [], walls = [], metal = [];
   ptGrid(R);
   for (const r of R.roads) structures(r, R, decks, walls, metal);
-  medianBarrier(hw, L, R, walls);
+  const stoneW = [], posts = [];
+  for (const r of R.roads) if (r.e && r.e.follow && r.C) dressCorniche(r, R, metal, stoneW, posts);
+  if (hw) medianBarrier(hw, L, R, walls);
   const dm = add(decks, conc); if (dm) dm.castShadow = true;
   const wm = add(walls, conc); if (wm) wm.castShadow = true;
   const steel = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: 0xaeb3b8, roughness: .35, metalness: .85 });
   add(metal, steel);
+  { const sw = new THREE.MeshStandardMaterial({ color: 0xcfc8bb, roughness: .9, map: TEX.sandstoneC && TEX.sandstoneC.value, normalMap: TEX.sandstoneN && TEX.sandstoneN.value });
+    if (sw.map) { sw.map = sw.map.clone(); sw.map.wrapS = sw.map.wrapT = THREE.RepeatWrapping; sw.map.repeat.set(.5, .5); sw.map.needsUpdate = true; }
+    const m = add(stoneW, sw); if (m) m.castShadow = true;
+    add(posts, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5 })); }
   const lamps = buildLamps(R, group);
+  // the summit: a radio mast with a red light, seen from the whole coast, at the end of the climb
+  { const cor = R.corniche, E = cor && cor.C[cor.C.length - 1], P = cor && cor.C[cor.C.length - 12];
+    if (E) { const fx = E.x - P.x, fz = E.z - P.z, l = Math.hypot(fx, fz) || 1, mx = E.x + fx / l * 26 + fz / l * 14, mz = E.z + fz / l * 26 - fx / l * 14, my = heightAt(mx, mz) - .5;
+      const steelM = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: .5, metalness: .6 }), redW = new THREE.MeshStandardMaterial({ color: 0xc8352a, roughness: .5 });
+      const H = 46; for (let k = 0; k < 6; k++) { const y0 = k * H / 6, r0 = 1.6 - k * .22, r1 = 1.6 - (k + 1) * .22; const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, H / 6, 3, 1, true), k % 2 ? redW : steelM); m.material = m.material.clone(); m.material.wireframe = false; m.position.set(mx, my + y0 + H / 12, mz); m.castShadow = true; group.add(m); }
+      const lt = new THREE.Mesh(new THREE.SphereGeometry(.45, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false })); lt.position.set(mx, my + H + .4, mz); group.add(lt); R.mastLight = lt;
+      R.walls.push(...circleWall(mx, mz, 1.7, my, my + 40)); } }
   // the roundabout's island
-  { const g = new THREE.CircleGeometry(L.RB.r - TYPES.ramp.W / 2 - .4, 48); g.rotateX(-Math.PI / 2); const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x5f7a45, roughness: .95 })); m.position.set(L.RB.x, nodes.get('rbE').h + .14, L.RB.z); m.receiveShadow = true; group.add(m);
+  if (L.RB) { const g = new THREE.CircleGeometry(L.RB.r - TYPES.ramp.W / 2 - .4, 48); g.rotateX(-Math.PI / 2); const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x5f7a45, roughness: .95 })); m.position.set(L.RB.x, nodes.get('rbE').h + .14, L.RB.z); m.receiveShadow = true; group.add(m);
     const k = new THREE.Mesh(new THREE.TorusGeometry(L.RB.r - TYPES.ramp.W / 2 - .3, .25, 6, 64), conc); k.rotation.x = Math.PI / 2; k.position.set(L.RB.x, nodes.get('rbE').h + .12, L.RB.z); group.add(k);
     R.walls.push(...circleWall(L.RB.x, L.RB.z, L.RB.r - TYPES.ramp.W / 2 - .4, nodes.get('rbE').h - .5, nodes.get('rbE').h + .3)); }
   index(R);
@@ -461,6 +461,41 @@ function guardrail(C, W, side, R, out, self) {
   if (!pos.length) return;
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); boxUV(g); out.push(g);
 }
+// the mountain road's edges: steel guardrail wherever the ground falls away, a low stone wall instead on the cliff
+// headlands and through the villages' approaches, and white marker posts with a reflector every 50 m.
+function dressCorniche(r, R, metal, stoneW, posts) {
+  const C = r.C, W = r.W, n = C.length, edge = W / 2 + .55;
+  const box = (out, x, y, z, ax, az, len, hgt, th, col) => { const g = new THREE.BoxGeometry(th, hgt, len); g.rotateY(Math.atan2(ax, az)); g.translate(x, y + hgt / 2, z);
+    if (col) { const k = g.attributes.position.count, a = new Float32Array(k * 3); for (let i = 0; i < k; i++) { const c = g.attributes.position.getY(i) > y + hgt * .72 && g.attributes.position.getY(i) < y + hgt * .86 ? [.05, .05, .05] : col; a.set(c, i * 3); } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); }
+    boxUV(g); out.push(g); };
+  for (const side of [1, -1]) {
+    // where does this side need protecting? the ground 9 m out is well below the road, or we're on a headland edge
+    const need = new Uint8Array(n), stone = new Uint8Array(n);
+    for (let k = 0; k < n; k++) { const c = C[k]; if (c.raised) continue;
+      const g9 = heightAt(c.x + c.lx * (edge + 9) * side, c.z + c.lz * (edge + 9) * side), g4 = heightAt(c.x + c.lx * (edge + 4) * side, c.z + c.lz * (edge + 4) * side);
+      if (c.h - g9 > 2.6 || c.h - g4 > 1.4) need[k] = 1;
+      if (cliffK(c.x) > .45 && landDist(c.x, c.z) < 140 && landDist(c.x + c.lx * 8 * side, c.z + c.lz * 8 * side) < landDist(c.x, c.z)) { need[k] = 1; stone[k] = 1; } }
+    // fill short gaps and drop short runs, so the barrier doesn't stutter
+    for (let pass = 0; pass < 2; pass++) { let k = 0; while (k < n) { const v = need[k]; let j = k; while (j < n && need[j] === v) j++; const len = C[Math.min(n - 1, j)].s - C[k].s;
+      if ((v === 0 && len < 14 && k > 0 && j < n) || (v === 1 && len < 10)) for (let q = k; q < j; q++) need[q] = 1 - v; k = j; } }
+    let lastPost = -1e9;
+    for (let k = 0; k < n - 1; k++) {
+      const a = C[k], b = C[k + 1], L = Math.hypot(b.x - a.x, b.z - a.z); if (L > 5 || L < .01) continue;
+      const ax = a.x + a.lx * edge * side, az = a.z + a.lz * edge * side, bx = b.x + b.lx * edge * side, bz = b.z + b.lz * edge * side, sl = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / (sl || 1), dz = (bz - az) / (sl || 1);
+      if (need[k] && sl > .01) {
+        const mx = (ax + bx) / 2, mz = (az + bz) / 2, my = (a.h + b.h) / 2;
+        if (stone[k]) { const g = new THREE.BoxGeometry(.5, .75, sl + .04), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + (p.getZ(i) > 0 ? b.h : a.h) + .375 - .05); g.rotateY(Math.atan2(dx, dz)); g.translate(mx, 0, mz); boxUV(g); stoneW.push(g); }
+        else { const g = new THREE.BoxGeometry(.06, .32, sl + .03); g.rotateY(Math.atan2(dx, dz)); g.translate(mx, my + .56, mz); metal.push(g);
+          if (a.s - lastPost >= 4) { lastPost = a.s; const p = new THREE.BoxGeometry(.12, .9, .12); p.translate(ax - a.lx * .12 * side, a.h + .3, az - a.lz * .12 * side); metal.push(p); } }
+        R.walls.push({ x0: ax, z0: az, x1: bx, z1: bz, y0: a.h - .5, y1: a.h + .9, t: stone[k] ? .25 : .1 });
+      } else if (Math.floor(a.s / 50) !== Math.floor(b.s / 50)) {
+        // marker post: white, a black band, an orange reflector (vertex colours)
+        const g = new THREE.BoxGeometry(.13, 1.05, .13); g.translate(ax + a.lx * .6 * side, a.h + .52, az + a.lz * .6 * side);
+        const k2 = g.attributes.position.count, col = new Float32Array(k2 * 3); for (let i = 0; i < k2; i++) { const y = g.attributes.position.getY(i) - a.h; col.set(y > .78 && y < .92 ? [.02, .02, .02] : [.92, .92, .9], i * 3); } g.setAttribute('color', new THREE.BufferAttribute(col, 3)); posts.push(g);
+      }
+    }
+  }
+}
 // concrete median barrier between the carriageways, on the deck where it's raised
 function medianBarrier(hw, L, R, out) {
   const pos = [], idx = []; let v = 0, last = null;
@@ -590,7 +625,7 @@ function plateMaterial() {
 }
 function merge(geos) {
   // a small merge (position/normal + any shared attributes), so we don't need BufferGeometryUtils
-  const names = ['position', 'normal', 'uv', 'rd', 'info'].filter(n => geos.every(g => g.attributes[n]));
+  const names = ['position', 'normal', 'uv', 'rd', 'info', 'color'].filter(n => geos.every(g => g.attributes[n]));
   const out = new THREE.BufferGeometry(), idx = []; let off = 0;
   const arrs = Object.fromEntries(names.map(n => [n, []]));
   let dbl = false;

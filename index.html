@@ -231,7 +231,7 @@ body:has(#msg.on) #keysHint{opacity:0!important}
   </div>
   <div class="title">
     <h1>Corniche</h1>
-    <p class="lede slogan">The sea on one side. The city on the other.</p>
+    <p class="lede slogan">The sea on one side. The mountain on the other.</p>
   </div>
   <div id="panel" class="glass">
     <div id="prog"><div class="bar"><div id="bar"></div></div><div class="row"><span id="loadTxt" aria-live="polite">Loading</span><span id="pct">0%</span></div></div>
@@ -285,6 +285,7 @@ body:has(#msg.on) #keysHint{opacity:0!important}
     <dt><kbd>F</kbd></dt><dd>Get out, get in</dd>
     <dt><kbd>V</kbd></dt><dd>Fly, on foot</dd>
     <dt><kbd>M</kbd></dt><dd>Map and teleport</dd>
+    <dt><kbd>N</kbd></dt><dd>Change game mode</dd>
     <dt><kbd>R</kbd><kbd>H</kbd></dt><dd>Radio, horn</dd>
     <dt><kbd>X</kbd></dt><dd>Flip back upright</dd>
     <dt><kbd>G</kbd></dt><dd>Start an event (yellow markers)</dd>
@@ -308,6 +309,7 @@ body:has(#msg.on) #keysHint{opacity:0!important}
       <button data-tab="drive" aria-selected="false">Driving</button>
       <button data-tab="sound" aria-selected="false">Sound</button>
       <button data-tab="about" aria-selected="false">About</button>
+      <button id="modeBtn">Game mode</button>
       <button id="resume">Back to driving</button>
     </nav>
     <div id="settings">
@@ -344,7 +346,8 @@ body:has(#msg.on) #keysHint{opacity:0!important}
         <p class="note">R changes station, Shift+R skips to the next song. The four stations write their music as they play, so no two songs are the same.</p>
       </section>
       <section data-tab="about"><h3>About</h3>
-        <p class="note">The world is a seafront city with a road network: a raised highway with two interchanges, a boulevard grid with a ring road and a roundabout, two districts of side streets and a winding country road.  Click the screen to let the mouse steer the view (Esc frees it). In the cockpit, aim the centre dot at any button, knob or lever and click.</p>
+        <p class="note">The world is one road, about 10 km long: along the coast from Marina, over two cliff headlands to the harbour at Porto, then up the mountain in hairpins to the summit.  Click the screen to let the mouse steer the view (Esc frees it). In the cockpit, aim the centre dot at any button, knob or lever and click.</p>
+        <p class="note">Trees, bushes, grass, rock faces, cliffs, boulders and the ground textures are photo-scans from Poly Haven (polyhaven.com), public domain (CC0).</p>
         <p class="note">Background music: tracks from Open Lo-Fi, public domain (CC0). Lighting panoramas and the building wall materials (limestone, brick, whitewashed brick, board-formed concrete, oak, plaster), plus the meadow, forest floor and rock on the terrain, from Poly Haven (CC0). Sound effects (crashes, tyres, horn, doors, footsteps, traffic, sea, gulls, birds, crickets, rain, thunder) are CC0 recordings by Kenney, OpenGameArt and Freesound authors, via the game-sound-effects package.</p>
         <p class="note">Car models, all licensed CC BY 4.0 and modified for the game (recoloured, lamps and wheels rewired, number plates replaced): hatchback "Tata Altroz" by Anjal Afghan, badges removed by the author; sports sedan "Tesla 2018 Model 3" by Ameer Studio (Sketchfab), logos removed, mesh simplified; SUV by Michael van Bonn, 3dcity.live; hypercar "Car Concept" from the Khronos glTF sample assets, logos removed. Licence: creativecommons.org/licenses/by/4.0.</p>
         <p class="note">Hypercar model: "Car Concept" from the Khronos glTF Sample Assets, by Eric Chadwick, based on a public-domain model by Unity Fan, licensed CC BY 4.0. Logos removed, simplified for the game.</p>

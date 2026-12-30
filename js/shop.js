@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { SPECS } from './vehicle.js';
 import { surfaceH } from './data.js';
 
-const KEY = 'beirut-drive-profile';
+const KEY = 'corniche2-profile';
 export const ORDER = ['hatch', 'sedan', 'suv', 'hyper'];
 export const PAINTS = [
   ['Rosso', 0xa8161d], ['Midnight', 0x1c2633], ['Graphite', 0x3b3d40], ['Pearl', 0xe8e6e0], ['Silver', 0xa7abae], ['Cedar green', 0x2f5a3c],

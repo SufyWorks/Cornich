@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { loadScanned, placeScanned } from './scanned.js';
+import { loadScanTrees, setScanCamera } from './scantrees.js';
+import { makeTufts } from './grass.js';
+import { makeModes } from './modes.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -13,7 +17,7 @@ import { W, loadData, terrainH, ground, surfaceH, placeName, PLACES, DISTRICTS, 
 import { generate as genTerrain, buildTerrainMeshes, buildWater as buildSea, buildVegetation, T as TER, landDist, heightAt } from './terrain.js';
 import { buildLampCones } from './lightcones.js';
 import { shared, normalFromNoise } from './env.js';
-import { buildRoads, nearestRoad, roadDist } from './roads.js';
+import { buildRoads, nearestRoad, roadDist, PLACES2 } from './roads.js';
 import { addBeamCones } from './lightcones.js';
 import { Atmosphere, WEATHERS } from './sky.js';
 import { Vehicle, SPECS } from './vehicle.js';
@@ -40,9 +44,9 @@ const say = (t, s = 2.6) => { $('msg').textContent = t; $('msg').classList.add('
 let msgT = 0;
 
 // ---------- settings ----------
-const DEF = { arcade: true, quality: 'medium', exposure: 1, fov: 70, sens: 1, master: .7, engine: .7, radio: .5, weather: 'auto', timeSpeed: 1, units: 'kmh', abs: true, tc: true, spawn: 'last' };
-let SET = { ...DEF }; try { SET = { ...DEF, ...JSON.parse(localStorage.getItem('beirut-drive-settings') || '{}') }; } catch (e) {}
-const saveSet = () => { try { localStorage.setItem('beirut-drive-settings', JSON.stringify(SET)); } catch (e) {} };
+const DEF = { arcade: true, quality: 'medium', exposure: 1, fov: 70, sens: 1, master: .7, engine: .7, radio: .5, weather: 'auto', timeSpeed: 1, units: 'kmh', abs: true, tc: true, spawn: 'marina' };
+let SET = { ...DEF }; try { SET = { ...DEF, ...JSON.parse(localStorage.getItem('corniche2-settings') || '{}') }; } catch (e) {}
+const saveSet = () => { try { localStorage.setItem('corniche2-settings', JSON.stringify(SET)); } catch (e) {} };
 // each level changes what gets drawn, not just the resolution
 const QUAL = {
   low:    { vfog: false, mblur: false, pr: .75, shadow: 0,    shadowR: 0,   bloom: false, grass: 0,  detail: 280, trees: .5,  traffic: 6,  lamps: 0, mirror: 0,   far: 2600 },
@@ -135,6 +139,7 @@ function applyQuality() {
 // dynamic resolution: when frames run slow the image drops resolution a little instead of stuttering
 let dynScale = 1, dynT = 0, dynAcc = 0, dynN = 0;
 function dynRes(rdt) {
+  if (window.__film) return;
   if (!started || paused || rdt > .5) return; dynAcc += rdt; dynN++; dynT += rdt; if (dynT < 1.5) return;
   const avg = dynAcc / dynN; dynT = dynAcc = dynN = 0; let n = dynScale;
   if (avg > 1 / 42) n = Math.max(.55, dynScale - .12); else if (avg < 1 / 57) n = Math.min(1, dynScale + .06);
@@ -154,7 +159,7 @@ function ensureModel(key) {
 async function loadB64GLTF(url) { const txt = await (await fetch(url)).text(), bin = atob(txt.trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Promise((res, rej) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(u.buffer, '', res, rej)); }
 let PROF = loadProfile(), walker = null, onFoot = false, sites = null, footCam = 3, earnAcc = 0, garageSel = 0, plock = false;
 let life = null, events = null, admin = null, evFreeze = false; const density = { traffic: .75, peds: .8 };
-let atmo, groundMesh, occ = null, city = null, roadNet = null, sea = null, veg = null, lampFX = null, fx, cars = [], cur = 0, camMode = 'chase', seat = 0, paused = false, started = false;
+let atmo, groundMesh, occ = null, city = null, roadNet = null, sea = null, veg = null, scanned = null, tufts = null, modes = null, modePause = false, lampFX = null, fx, cars = [], cur = 0, camMode = 'chase', seat = 0, paused = false, started = false;
 
 // ---------- events, traffic and the test bench: what they need from the game ----------
 function blip(f, d = .09, v = .18) { try { const c = Sound.ctx; if (!c) return; const o = c.createOscillator(), g = c.createGain(); o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(v, c.currentTime); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + d); o.connect(g); g.connect(Sound.bus || c.destination); o.start(); o.stop(c.currentTime + d + .02); } catch (e) {} }
@@ -188,12 +193,18 @@ async function build() {
   await loadWallTextures();
   setImpostorRenderer(renderer);
   await loadTreeModels();
-  city = await step('Raising the city', 89, () => buildCity(scene, roadNet));
+  try { txt.textContent = 'Loading the scanned rocks'; await loadScanned(); W.scannedRocks = true; } catch (e) { console.warn('scanned assets', e); }
+  try { txt.textContent = 'Loading the scanned trees'; setScanCamera(camera); await loadScanTrees(); } catch (e) { console.warn('scanned trees', e); }
+  city = await step('Building the villages', 89, () => buildCity(scene, roadNet));
   try { occ = new OcclusionPass(renderer, camera, city.chunks); composer.insertPass(occ, 1); } catch (e) { console.warn('occlusion culling off', e); occ = null; }
   { const M = city.mask, urban = (x, z) => { const i = Math.floor((x + 2000) / 4), j = Math.floor((z + 2000) / 4); return i >= 0 && j >= 0 && i < 1000 && j < 1000 ? M[j * 1000 + i] : 0; };
     let k = 0; veg = await step('Planting pines and palms', 92, () => buildVegetation(scene, roadNet, (x, z) => occupied(x, z) || (urban(x, z) > 100 && (k++ % 9)) ? -1 : roadDist(roadNet, x, z), (x, z) => isPark(x, z) && Math.abs(x) < 1290 && z > -990 && !occupied(x, z), city.trees)); }
-  await step('Filling the streets', 94, () => { life = makeLife(scene, roadNet, { district, maxCars: Math.max(18, QUAL[SET.quality].traffic * 3), maxPeds: 70, onHit: () => {} }); });
+  scanned = await step('Placing rocks and cliffs', 93, () => W.scannedRocks ? placeScanned(scene, roadNet, veg) : null);
+  { const g = (QUAL[SET.quality] || QUAL.high).grass; if (g > 0) tufts = makeTufts(scene, roadNet, { count: g * 260, radius: 48 + g * .5 }); }
+  await step('Putting cars on the road', 94, () => { life = makeLife(scene, roadNet, { district, maxCars: Math.max(18, QUAL[SET.quality].traffic * 3), maxPeds: 70, onHit: () => {} }); });
   events = makeEvents(evCtx); admin = makeAdmin(admCtx);
+  modes = makeModes({ get scene() { return scene; }, R: roadNet, places: PLACES2, car: () => cars[cur], profile: () => PROF, save: () => saveProfile(PROF), say: (t, d) => say(t, d), sfx: evSfx,
+    onCash: (n, why) => say(`${why}: +${money(n)}`, 2), pause: b => { modePause = b; }, openEvents: () => { if (events && !document.querySelector('#evTab .hd[aria-expanded="true"]')) events.key('KeyL'); }, onPick: id => { SET.mode = id; saveSet(); } });
   lampFX = buildLampLight(scene, roadNet.lamps);
   fx = new FX(scene);
   // the car you start in is loaded now; the others when you first pick them
@@ -206,8 +217,8 @@ async function build() {
   });
   buildMinimap();
   applyQuality();
-  { const km = roadNet.roads.reduce((s, r) => s + (r.len || 0), 0) / 1000; txt.textContent = `${km.toFixed(0)} km of road, ${roadNet.plates.length} junctions, ${roadNet.lamps.spots.length.toLocaleString()} street lamps, ${city.count.toLocaleString()} buildings`; }
-  updateAmbient(); setPct(100); renderSpawns(); $('start').hidden = false; $('start').focus(); $('load').classList.add('ready'); camMode = 'attract';
+  { const km = roadNet.roads.reduce((s, r) => s + (r.len || 0), 0) / 1000; txt.textContent = `${km.toFixed(1)} km of road, ${city.count.toLocaleString()} buildings`; }
+  updateAmbient(); setPct(100); renderSpawns(); if (modes) modes.renderStart($('panel'), SET.mode || 'free'); $('start').hidden = false; $('start').focus(); $('load').classList.add('ready'); camMode = 'attract';
   buildRpmSegments();
   renderCarList();
   updateCamera(0, true); atmo.update(0, camera.position, cars[0].pos);
@@ -269,8 +280,10 @@ addEventListener('keydown', e => {
   if (intro) { if (intro.t > .4) endIntro(); return; }
   if (tele) return;
   Sound.init();
+  if (modes && modes.menuOpen) { if (e.code === 'Escape' || e.code === 'KeyN') modes.closeMenu(); return; }
   if (e.code === 'Escape') { if (mapOn) { toggleMap(false); return; } setPause(!paused); return; }
-  if ((e.code === 'KeyN' || e.code === 'KeyM') && !paused) { toggleMap(!mapOn); return; }
+  if (e.code === 'KeyN' && !paused && !mapOn && modes) { modes.openMenu(); return; }
+  if (e.code === 'KeyM' && !paused) { toggleMap(!mapOn); return; }
   if (mapOn) return;
   if ((e.code === 'F2' || e.code === 'Backquote') && admin) { e.preventDefault(); admin.toggle(); return; }
   if (paused) return;
@@ -435,14 +448,14 @@ function seaCheck(dt) {
   if (!started || paused || tele || intro) return;
   if (onFoot) {
     const w = walker;
-    if (!inBounds(w.pos.x, w.pos.z)) { fadeTeleport(() => { const p = findSpawn(w.pos.x, -w.pos.z); w.place(p.x, p.z, p.yaw); }, 'Back on the street'); return; }
+    if (!inBounds(w.pos.x, w.pos.z)) { fadeTeleport(() => { const p = findSpawn(w.pos.x, -w.pos.z); w.place(p.x, p.z, p.yaw); }, 'Back on the road'); return; }
     if (!inSea(w.pos.x, w.pos.z, w.pos.y) && w.onGround) { w.safeT = (w.safeT || 0) + dt; if (w.safeT > .4) { w.safe = { x: w.pos.x, z: w.pos.z }; w.safeT = 0; } }
     if (!w.flying && inSea(w.pos.x, w.pos.z, w.pos.y)) { seaT += dt; if (seaT > .35) { seaT = 0; const p = w.safe || findSpawn(w.pos.x, -w.pos.z); flashFade(); w.place(p.x, p.z, w.yaw + Math.PI); updateCamera(0, true); say('Too deep to swim here. Back on land.', 2); } } else seaT = 0;
     return;
   }
   const v = cars[cur];
   const out = !inBounds(v.pos.x, v.pos.z) || v.pos.y < terrainH(v.pos.x, v.pos.z) - 6;
-  if (out || inSea(v.pos.x, v.pos.z, v.pos.y)) { seaT += dt; if (seaT > (out ? 0 : .5)) { seaT = 0; fadeTeleport(() => { recover(v); v.vel.set(0, 0, 0); v.w.set(0, 0, 0); }, out ? 'Back on the street' : 'The car went into the sea. Back on the street.'); } } else seaT = 0;
+  if (out || inSea(v.pos.x, v.pos.z, v.pos.y)) { seaT += dt; if (seaT > (out ? 0 : .5)) { seaT = 0; fadeTeleport(() => { recover(v); v.vel.set(0, 0, 0); v.w.set(0, 0, 0); }, out ? 'Back on the road' : 'The car went into the sea. Back on the street.'); } } else seaT = 0;
 }
 function rememberSpot() { if (!started || !walker) return; const F = focus(); PROF.last = { x: F.pos.x, z: F.pos.z, w: 'template' }; }
 addEventListener('beforeunload', () => { rememberSpot(); saveProfile(PROF); });
@@ -616,6 +629,8 @@ function drawMinimap() {
   const s = mapScale / 4; g.scale(1 / s * 1, 1 / s * 1);
   g.drawImage(mapCanvas, -(v.pos.x - W.XMIN) / 4, -(v.pos.z - W.ZMIN) / 4);
   for (const [n, X, Y] of PLACES) { const x = (X - v.pos.x) / 4, y = (-Y - v.pos.z) / 4; g.fillStyle = '#ffcf5a'; g.beginPath(); g.arc(x, y, 3.5 * s, 0, 7); g.fill(); }
+  if (modes) { const rt = modes.route(); if (rt.length > 1) { g.strokeStyle = '#2f7bff'; g.lineWidth = 5 * s; g.lineJoin = g.lineCap = 'round'; g.beginPath(); rt.forEach((p, i) => { const x = (p.x - v.pos.x) / 4, y = (p.z - v.pos.z) / 4; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); } }
+  if (modes) for (const p of modes.pins()) { const x = (p.x - v.pos.x) / 4, y = (p.z - v.pos.z) / 4, d = Math.hypot(x, y), lim = (R - 12) * s; const k = d > lim ? lim / d : 1; g.fillStyle = p.col; g.strokeStyle = '#000'; g.lineWidth = 2 * s; g.beginPath(); g.arc(x * k, y * k, 6 * s, 0, 7); g.fill(); g.stroke(); }
   for (const c of cars) if (c !== v) { g.fillStyle = '#f3f1ea'; g.beginPath(); g.arc((c.pos.x - v.pos.x) / 4, (c.pos.z - v.pos.z) / 4, 4 * s, 0, 7); g.fill(); }
   g.restore();
   g.fillStyle = '#ffd60a'; g.beginPath(); g.moveTo(R, R - 10); g.lineTo(R + 7, R + 7); g.lineTo(R, R + 3); g.lineTo(R - 7, R + 7); g.closePath(); g.fill();
@@ -695,6 +710,7 @@ $('radioSkip').onclick = () => Sound.skipTrack(1);
 $('addMusic').onclick = () => $('musicFiles').click();
 function setPause(p) { paused = p; $('menu').classList.toggle('on', p); keys.clear(); lockHint(!p && started && !locked()); if (p) { if (document.pointerLockElement) document.exitPointerLock(); renderCarList(); renderShops(); renderRadio(); syncSettings(); $('resume').focus(); saveProfile(PROF); } }
 $('resume').onclick = () => setPause(false);
+$('modeBtn').onclick = () => { setPause(false); if (modes) modes.openMenu(); };
 document.querySelectorAll('#menu nav button[data-tab]').forEach(b => b.onclick = () => {
   document.querySelectorAll('#menu nav button[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
   document.querySelectorAll('#settings section').forEach(sec => sec.classList.toggle('on', sec.dataset.tab === b.dataset.tab));
@@ -734,7 +750,7 @@ $('settings').addEventListener('input', e => {
 let mapOn = false;
 const bm = { cx: 0, cz: 0, mpp: 4, drag: null, moved: false };
 function landmarkList() {
-  const L = [...SPAWNS.filter(s => s[0] !== 'last').map(s => ({ n: s[1], x: s[2], z: -s[3] })), { n: 'Mountain lookout', x: -1430, z: -1302 }, ...PLACES.map(([n, X, Y]) => ({ n, x: X, z: -Y })), ...(events ? events.landmarks() : [])];
+  const L = [...SPAWNS.filter(s => s[0] !== 'last').map(s => ({ n: s[1], x: s[2], z: -s[3] })), ...PLACES.map(([n, X, Y]) => ({ n, x: X, z: -Y })), ...(events ? events.landmarks() : []), ...(modes ? modes.pins() : [])];
   return L;
 }
 function toggleMap(on) {
@@ -853,6 +869,7 @@ let last = performance.now(), frame = 0, fpsN = 0, fpsT = 0, lampT = 0;
 window.__stats = { fps: 0 };
 function loop(now) {
   requestAnimationFrame(loop);
+  if (window.__film) return;   // filming: frames are advanced one at a time by __game.shoot
   // a test hook: run the simulation several fixed steps per frame (a slow machine can still play a minute of game)
   const R = window.__simReps | 0;
   if (R) { for (let i = 0; i < R; i++) { last = now - 1000 / 60; tick(now, i === R - 1 && !window.__noRender); } return; }
@@ -878,6 +895,7 @@ function tick(now, draw) {
   if (life && started && !paused) { const pv = cars[cur], fx = Math.sin(pv.yaw), fz = Math.cos(pv.yaw), pp = onFoot ? walker.pos : pv.pos;
     camera.getWorldDirection(__camF); life.update(dt, { x: pp.x, z: pp.z, speed: onFoot ? 0 : Math.abs(pv.fwdSpeed), fx, fz, inCar: !onFoot }, __camF, density.traffic * trafficScale); Vehicle.obstacles = onFoot ? [] : (events && events.obstacles.length ? [...life.obstacles, ...events.obstacles] : life.obstacles); }
   if (events && started) events.update(dt, { onFoot, paused: paused || mapOn || tele || intro, show: !paused && !mapOn && !tele && !intro, walker: walker && walker.pos });
+  if (modes && started) modes.update(dt, { paused: paused || mapOn || tele || intro || modePause, onFoot, inRun: events && events.running && !!(events.routes && document.querySelector('#evTimer') && document.querySelector('#evTimer').style.display === 'flex'), traffic: life && life.cars });
   if (admin) admin.tick(dt);
   v.handbrake = inp.handbrake; v.wet = atmo.wet;
   cars.forEach(c => { if (c !== v) { c.handbrake = true; c.wet = atmo.wet; } c.update(dt, c === v ? inp : { steer: 0, throttle: 0, brake: 0, autoGear: false }); syncModel(c); });
@@ -892,6 +910,8 @@ function tick(now, draw) {
   if (lampFX) { const on = sstepN(.25, .6, night); lampFX.pools.uniforms.uI.value = on; lampFX.cones.mat.uniforms.uI.value = on * airGlow(.16, .5); }
   if (groundMesh && frame % 20 === 0) groundMesh.update(camera.position.x, camera.position.z);
   if (veg && veg.update && frame % 10 === 5) veg.update(camera.position.x, camera.position.z);
+  if (scanned && frame % 12 === 7) scanned.update(camera.position.x, camera.position.z);
+  if (tufts && frame % 4 === 1) tufts.update(camera.position.x, camera.position.z);
   if (city && frame % 20 === 10) city.update(camera.position.x, camera.position.z);
   if (city) city.tick(dt, shared.uNight.value, atmo.time);
   { const cp = camera.position, M = city && city.mask, i = Math.floor((cp.x + 2000) / 4), j = Math.floor((cp.z + 2000) / 4), urb = M && i >= 0 && j >= 0 && i < 1000 && j < 1000 ? M[j * 1000 + i] / 255 : 0;
@@ -964,10 +984,10 @@ function updateIntro(dt) {
 function endIntro() {
   if (!intro) return; intro = null; $('intro').classList.remove('on'); document.body.classList.remove('cine');
   camMode = 'chase'; updateCamera(0, true);
-  say('Press W to drive. Keys 1 to 4 switch cars, C changes the view, M opens the map.', 6);
+  say('Press W to drive. C changes the view, M opens the map, N changes the game mode.', 6);
 }
 // ---------- where to start ----------
-const SPAWNS = [['last', 'Where you left off'], ['centre', 'City centre', 0, 150], ['coast', 'Coastal boulevard', -200, -1010], ['highway', 'Highway viaduct', -1100, 609], ['mountain', 'Mountain road', -1600, 820], ['cliffs', 'Cliff road', 1600, -340], ['round', 'Roundabout', -300, -430]];
+const SPAWNS = [['marina', 'Marina, the start', -1860, -1140], ['last', 'Where you left off'], ['cove', 'The cove', -260, -1040], ['lighthouse', 'Lighthouse headland', 400, -1360], ['porto', 'Porto harbour', 1170, -1000], ['summit', 'The summit', 1180, 1480]];
 function renderSpawns() {
   const list = SPAWNS.filter(s => s[0] !== 'last' || (PROF.last && PROF.last.w === 'template')); if (!list.some(s => s[0] === SET.spawn)) SET.spawn = list[0][0];
   $('spawnList').innerHTML = list.map(s => `<button data-sp="${s[0]}" aria-pressed="${s[0] === SET.spawn}">${s[1]}</button>`).join('');
@@ -988,10 +1008,11 @@ function go() {
   Sound.init(); Sound.setVolumes(SET.master, SET.engine, SET.radio); Sound.car(cars[cur].spec);
   if (SET.music === true) { radioIdx = 0; Sound.radio(STATIONS[0], .6); renderRadio(); }   // no music unless you turn the radio on (R)
   placeAtStart(); started = true; $('load').classList.add('gone'); startIntro();
+  if (modes) modes.start(modes.selected);
   setTimeout(() => $('keys').classList.add('off'), 7000);   // the controls card steps aside once you're driving; Tab brings it back
 }
 $('start').onclick = go;
 addEventListener('pointerdown', () => { if (intro && intro.t > .4) endIntro(); });
 build().catch(e => { $('loadTxt').textContent = 'Something went wrong while loading: ' + e.message; console.error(e); });
-window.__game = { get veg() { return veg; }, step: (n = 1) => { for (let i = 0; i < n; i++) { const now = performance.now(); last = now - 1000 / 60; tick(now, false); } }, press: code => { dispatchEvent(new KeyboardEvent('keydown', { code })); dispatchEvent(new KeyboardEvent('keyup', { code })); }, get city() { return city; }, get SFX() { return SFX; }, get flags() { return { paused, mapOn, tele: !!tele, intro: !!intro, onFoot, camMode, started }; }, scene, camera, renderer, get cars() { return cars; }, get atmo() { return atmo; }, setCam: m => { camMode = m; }, endIntro: () => endIntro(), get intro() { return intro; }, tp: (x, z) => startTele(findSpawn(x, -z), 'test'), toggleMap: o => toggleMap(o), setCur: i => { cur = i; }, get traffic() { return null; }, orbit, look, get cur() { return cur; }, Sound, setPause, keys, W, makeCar, exitCar, enterNearest, openTab, get sites() { return sites; }, get walker() { return walker; }, PROF, get onFoot() { return onFoot; }, ground, terrainH, findSpawn, deckH, surfaceH, blockCover, get detail() { return null; }, get grass() { return null; }, get terrain() { return null; }, get pave() { return null; }, get detailObj() { return null; }, ensureModel, MODELS, THREE, get fx() { return fx; }, get water() { return null; }, composer, get veg() { return veg; }, get occ() { return occ; }, atmosPass, get life() { return life; }, get events() { return events; }, get admin() { return admin; }, density };
+window.__game = { fix: () => { const v = cars[cur]; repair(v); v.dead = false; v.engineOn = true; v.ignition = true; }, shoot: (n = 2, dt = 1 / 60) => { for (let i = 0; i < n; i++) { const now = performance.now(); last = now - 1000 * dt; tick(now, i === n - 1 && !window.__nodraw); } }, get scanned() { return scanned; }, get tufts() { return tufts; }, get modes() { return modes; }, setTraffic: k => { trafficScale = k; }, get veg() { return veg; }, step: (n = 1) => { for (let i = 0; i < n; i++) { const now = performance.now(); last = now - 1000 / 60; tick(now, false); } }, press: code => { dispatchEvent(new KeyboardEvent('keydown', { code })); dispatchEvent(new KeyboardEvent('keyup', { code })); }, get city() { return city; }, get SFX() { return SFX; }, get flags() { return { paused, mapOn, tele: !!tele, intro: !!intro, onFoot, camMode, started }; }, scene, camera, renderer, get cars() { return cars; }, get atmo() { return atmo; }, setCam: m => { camMode = m; }, endIntro: () => endIntro(), get intro() { return intro; }, tp: (x, z) => startTele(findSpawn(x, -z), 'test'), toggleMap: o => toggleMap(o), setCur: i => { cur = i; }, get traffic() { return null; }, orbit, look, get cur() { return cur; }, Sound, setPause, keys, W, makeCar, exitCar, enterNearest, openTab, get sites() { return sites; }, get walker() { return walker; }, PROF, get onFoot() { return onFoot; }, ground, terrainH, findSpawn, deckH, surfaceH, blockCover, get detail() { return null; }, get grass() { return null; }, get terrain() { return null; }, get pave() { return null; }, get detailObj() { return null; }, ensureModel, MODELS, THREE, get fx() { return fx; }, get water() { return null; }, composer, get veg() { return veg; }, get occ() { return occ; }, atmosPass, get life() { return life; }, get events() { return events; }, get admin() { return admin; }, density };
 

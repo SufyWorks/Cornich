@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { TEX } from './mats.js';
 import { shared } from './env.js';
-import { heightAt, landDist, riverX, eastX } from './terrain.js';
+import { heightAt, landDist, riverX, eastX, VILLAGES } from './terrain.js';
 import { roadDist, roadNear } from './roads.js';
 import { addSolidBox } from './data.js';
 
@@ -20,6 +20,7 @@ const rng = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(2027);
 const pick = a => a[Math.floor(rng() * a.length)];
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const CENTRE = [0, 125], HZ = -600;
+const landCoast = x => { let z = 2000; for (let it = 0; it < 30; it++) { const d = landDist(x, z); if (Math.abs(d) < .5) break; z += d; } return z; };
 const hash2 = (i, j) => Math.abs(Math.sin(i * 127.1 + j * 311.7) * 43758.5453) % 1;
 
 // ---------- wall materials: one texture array (colour, normal, roughness) ----------
@@ -79,21 +80,13 @@ const PASTEL = [[.95, .88, .74], [.93, .78, .66], [.86, .9, .84], [.82, .88, .92
 const PORT = [[.88, .62, .44], [.93, .8, .55], [.78, .52, .42], [.85, .78, .62], [.74, .64, .5], [.95, .86, .7], [.7, .55, .45], [.62, .7, .72], [.9, .7, .58]];
 const RIVIERA = [[.98, .9, .8], [.97, .84, .78], [.98, .94, .82], [.92, .86, .9], [.99, .97, .92], [.96, .88, .7]];
 function weighted(list, u) { let s = 0; for (const [, w] of list) s += w; let x = u * s; for (const [k, w] of list) { x -= w; if (x <= 0) return k; } return list[list.length - 1][0]; }
-export function district(x, z) {
-  const inRing = Math.abs(x) < 1290 && z > -990 && landDist(x, z) > 0;
-  if (!inRing) return 'villa';
-  if (z > 640 && landDist(x, z) < 330) return 'seafront';
-  const dc = Math.hypot(x - CENTRE[0], (z - CENTRE[1]) * 1.1);
-  if (dc < 340 && z < 420) return 'core';
-  if (dc < 900) return x < 0 ? 'beirut' : 'barcelona';
-  return 'oldport';
-}
+export function district(x, z) { return 'none'; }   // no generated buildings on this map: the land is rock, forest and scrub
 const MENU = {
   core: [['pyramid', .7], ['spiral', 1.1], ['twist', 1.5], ['taper', 1.5], ['sail', 1.1], ['stack', 1.2], ['twins', .9], ['crown', 1.2], ['triangle', .8], ['hotelY', 1.3], ['cluster', 1.2], ['gate', .6], ['mall', 1], ['diagrid', 1.8], ['skygarden', 1], ['needle', .5], ['blades', 1.4]],
   beirut: [['tower70s', 1.2], ['levantine', 2.3], ['modernist', 1.7], ['oriel', 1.2], ['brutal', 1], ['arcade', 1.5], ['souk', .8], ['awning', 1.6], ['liwan', 1], ['terraces', .8]],
   barcelona: [['cascade', 1], ['eixample', 2.5], ['modernisme', 1.1], ['glasscurve', .8], ['pedrera', 1.1], ['loft', 1.2], ['gothic', 1.2], ['walden', .7], ['greenbal', 1], ['wavyroof', .35]],
-  seafront: [['streamline', 1.4], ['belle', 2], ['crescent', 1.3], ['terraced', 1.3], ['yacht', 1.3], ['casino', .5], ['beachclub', .8], ['copperTop', 1.2], ['rotunda', .5]],
-  oldport: [['market', .35], ['cinema', .45], ['row', 4], ['alexdeco', 1.8], ['warehouse', .9], ['chapel', .25], ['haussmann', 1.6], ['stepgable', 1.3], ['customs', .25]],
+  seafront: [['belle', 2], ['terraced', 1.6], ['beachclub', .7], ['haussmann', 1.2], ['row', 1.4]],
+  oldport: [['row', 4], ['haussmann', 1.4], ['liwan', 1.2], ['gothic', .9], ['stepgable', .3], ['chapel', .2], ['souk', .5]],
   villa: [['villaMed', 3], ['villaCube', 1.5], ['villaStone', 1.4], ['mansion', .8], ['aframe', .9], ['adobe', 1]],
 };
 // the Art Deco spine: the boulevard at z = -150 through the middle of the city, lined both sides with deco towers
@@ -195,7 +188,7 @@ function siteOK(R, b, kind, slack = 0) {
     if (Math.abs(x) > 1930 || Math.abs(z) > 1930) return false;
     if (landDist(x, z) < (kind === 'seafront' ? 70 : kind === 'lighthouse' ? 4 : 45)) return false;
     if (Math.abs(x - riverX(z)) < 34) return false;
-    if (Math.abs(z - HZ) < 34 && Math.abs(x) < 1520) return false;
+    
     if (roadDist(R, x, z) < 2.2) return false;
     const h = heightAt(x, z); lo = Math.min(lo, h); hi = Math.max(hi, h);
   }
@@ -207,15 +200,12 @@ function plan(R) {
   const B = [];
   const PZ = [], STYLE = { core: ['fountain', 'pool'], beirut: ['square'], barcelona: ['gravel'], seafront: ['garden'], oldport: ['piazza'] };
   const addPlaza = (b, kind, style) => { if (!STYLE[kind] || !free(b, .6) || !siteOK(R, b, kind, 1.5)) return false; b.kind = 'plaza'; b.district = kind; b.A = { key: 'plaza', style: style || pick(STYLE[kind]), floors: 0, shop: 0, fh: 0 }; b.id = 100000 + PZ.length; mark(b, b.id); PZ.push(b); return true; };
-  const tryAdd = (b, kind, gap) => { if (!free(b, gap) || !siteOK(R, b, kind)) return false; b.kind = kind; b.A = design(kind, b.x, b.z, b); b.id = B.length; mark(b, b.id); B.push(b); return true; };
+  const tryAdd = (b, kind, gap) => { if (!free(b, gap) || !siteOK(R, b, kind)) return false; b.kind = kind; b.A = design(kind, b.x, b.z, b); if (kind === 'seafront' || kind === 'oldport') { b.A.floors = Math.min(b.A.floors, 2 + Math.floor(rng() * 3)); b.A.shop = Math.min(b.A.shop || 0, 4); } b.id = B.length; mark(b, b.id); B.push(b); return true; };
   // the landmarks first, on sites chosen for them
   const L = [];
   const site = (kind, cands, hx, hz) => { for (const [x, z] of cands) { const q = roadNear(R, x, z, 8); if (!q) continue; let nx = q.x - x, nz = q.z - z; const l = Math.hypot(nx, nz) || 1; const b = { ...frame(x, z, nx / l, nz / l), hx, hz, landmark: kind }; if (free(b, 2) && siteOK(R, b, kind === 'lighthouse' ? 'lighthouse' : 'core', kind === 'lighthouse' ? 30 : 3)) { b.kind = kind; b.id = -1 - L.length; mark(b, b.id); L.push(b); return b; } } return null; };
   const ring = (cx, cz, r0, r1, n) => { const o = []; for (let k = 0; k < n; k++) { const a = k * 2.399, r = r0 + (r1 - r0) * (k / n); o.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]); } return o; };
-  site('supertall', ring(60, 230, 30, 140, 60), 21, 21);
-  site('museum', ring(-560, 260, 20, 160, 70), 34, 26);
-  site('clock', ring(560, 40, 20, 160, 70), 7, 7);
-  { const c = []; for (let z = -300; z <= 900; z += 25) { const x = eastX(z) - 34; c.push([x, z]); } site('lighthouse', c, 5, 5); }
+  
   // the streets: a near-continuous street wall
   for (const r of R.roads) {
     if (!r.C || r.type === 'hwy' || r.type === 'ramp') continue;
@@ -225,7 +215,7 @@ function plan(R) {
       while (s < Ltot - 4) {
         let k = 0; while (k < C.length - 1 && C[k].s - C[0].s < s) k++; const c = C[k];
         const kind = district(c.x + c.lx * side * 30, c.z + c.lz * side * 30);
-        if (r.type === 'country' && kind !== 'villa') { s += 30; continue; }
+        if (kind === 'none') { s += 30; continue; }
         if (isPark(c.x + c.lx * side * 30, c.z + c.lz * side * 30) && kind !== 'core') { s += 20; continue; }
         const pr = { core: .13, beirut: .06, barcelona: .06, seafront: .09, oldport: .055 }[kind] || 0;
         if (since > 3 && rng() < pr) { const pw = kind === 'core' ? 34 + rng() * 16 : 24 + rng() * 12, pd = kind === 'core' ? 30 + rng() * 12 : 20 + rng() * 8, o2 = r.W / 2 + 2.6 + pd / 2;
@@ -244,8 +234,8 @@ function plan(R) {
     }
   }
   // the backs of the big blocks, so they don't stay empty grass
-  for (let x = -1280; x <= 1280; x += 15) for (let z = -980; z <= 1150; z += 15) {
-    const px = x + (rng() - .5) * 9, pz = z + (rng() - .5) * 9, kind = district(px, pz); if (kind === 'villa' || kind === 'core' || isPark(px, pz)) continue;
+  for (let x = -1900; x <= 1900; x += 15) for (let z = 500; z <= 1300; z += 15) {
+    const px = x + (rng() - .5) * 9, pz = z + (rng() - .5) * 9, kind = district(px, pz); if (kind === 'villa' || kind === 'none' || kind === 'core' || isPark(px, pz)) continue;
     if (rng() < (kind === 'oldport' ? .2 : .06)) continue;
     const q = roadNear(R, px, pz, 9); if (!q) continue;
     const w = (kind === 'core' ? 20 : 13) + rng() * 16, d = (kind === 'core' ? 18 : 12) + rng() * 12;
@@ -253,8 +243,8 @@ function plan(R) {
     tryAdd({ ...frame(px, pz, nx, nz), hx: w / 2, hz: d / 2 }, kind, kind === 'core' ? 5.5 : 4);
   }
   // the gaps left inside the districts become small gardens and squares, facing their street
-  for (let x = -1280; x <= 1280; x += 14) for (let z = -980; z <= 1150; z += 14) {
-    const kind = district(x, z); if (kind === 'villa' || isPark(x, z) || occupied(x, z)) continue;
+  for (let x = -1900; x <= 1900; x += 14) for (let z = 500; z <= 1300; z += 14) {
+    const kind = district(x, z); if (kind === 'villa' || kind === 'none' || isPark(x, z) || occupied(x, z)) continue;
     const q = roadNear(R, x, z, 18); if (!q) continue; const rd = Math.hypot(q.x - x, q.z - z); if (rd > (kind === 'core' ? 70 : 40) || rd < 8) continue;
     let nx = q.x - x, nz = q.z - z; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
     for (const sz of kind === 'core' ? [20, 16, 12, 9] : [13, 10, 7.5]) { const b = { ...frame(x, z, nx, nz), hx: sz, hz: sz * .8 }; if (addPlaza(b, kind, kind === 'core' ? 'pool' : null)) break; }
