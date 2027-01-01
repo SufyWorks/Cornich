@@ -45,14 +45,17 @@ export function makeSFX(Sound) {
     // kJ: the energy the crash absorbed. Light knocks are a dull thunk, big ones layer a crunch, a low thud, tearing metal
     // and, if the glass went, breaking glass and shards tinkling down afterwards. Panned to the side that was hit.
     crash(kJ, o = {}) {
-      const pan = o.pan || 0, rate = THREE_clamp(1.08 - ((o.heavy || 1300) - 1200) / 4500, .8, 1.12), v = x => Math.min(1, x);
-      if (kJ < 6) { play(any('metalL', 2), v(.22 + kJ * .05), rate * (.95 + Math.random() * .1), 0, pan); thump(.12 + kJ * .02, pan, 70); }
-      else if (kJ < 25) { play(any('metalM', 2), v(.35 + kJ * .02), rate * (.92 + Math.random() * .12), 0, pan); play(any('metalL', 2), .35, rate, .02, pan); thump(.3 + kJ * .01, pan, 60); }
-      else if (kJ < 70) { play('crash' + (1 + Math.floor(Math.random() * 2)), v(.55 + kJ * .005), rate * (.9 + Math.random() * .12), 0, pan); play(any('metalH', 3), .55, rate, .015, pan); thump(.55, pan, 52); }
-      else { play('crash1', 1, rate * .9, 0, pan); play('crash2', .8, rate * .82, .05, pan); play(any('metalH', 3), .75, rate * .9, .02, pan); play(any('metalM', 2), .6, rate * .8, .12, pan); thump(.85, pan, 45); }
-      if (o.car) play(any('metalM', 2), v(.25 + kJ * .006), rate * 1.05, .025, -pan * .5);
-      if (o.glass) { play(any('glassH', 2), v(.55 + kJ * .004), 1, .02, pan); for (let i = 0; i < 3; i++) play('glassM0', .18 - i * .04, 1.25 + Math.random() * .4, .25 + i * .18 + Math.random() * .1, pan * .7); }
-      return;
+      // recorded layers, heavier ones added as the energy grows: sheet-metal plate hits for the panels (much closer to a
+      // car body than the bell-like metal clangs used before), a deep punch for the body, the real crash recordings on
+      // big hits, then glass and small bits of trim falling after. Panned to the side that was hit.
+      const pan = o.pan || 0, rate = THREE_clamp(1.08 - ((o.heavy || 1300) - 1200) / 4500, .8, 1.12), v = x => Math.min(1, x), j = () => .93 + Math.random() * .14;
+      const debris = (n, spread, lvl) => { for (let i = 0; i < n; i++) play(any('plateL', 3), lvl * (.5 + Math.random() * .5), 1.25 + Math.random() * .6, .1 + Math.random() * spread, pan * .6); };
+      if (kJ < 5) { play(any('plateL', 3), v(.22 + kJ * .06), rate * j(), 0, pan); thump(.07 + kJ * .02, pan, 78); }
+      else if (kJ < 22) { play(any('punchH', 2), v(.3 + kJ * .02), rate * j(), 0, pan); play(any('plateM', 2), v(.28 + kJ * .02), rate * j(), .008, pan); thump(.2 + kJ * .012, pan, 62); debris(2, .3, .12); }
+      else if (kJ < 65) { play(any('punchH', 2), .8, rate * .92 * j(), 0, pan); play(any('plateH', 3), v(.48 + kJ * .006), rate * j(), .006, pan); play('crash' + (1 + Math.floor(Math.random() * 2)), v(.3 + kJ * .005), rate * j(), .015, pan); thump(.45, pan, 52); debris(4, .45, .16); }
+      else { play('crash1', .9, rate * .9, 0, pan); play(any('punchH', 2), 1, rate * .84, 0, pan); play(any('plateH', 3), .85, rate * .88, .008, pan); play(any('plateH', 3), .55, rate * .78, .09, pan); thump(.75, pan, 44); debris(7, .75, .2); }
+      if (o.car) play(any('plateM', 2), v(.2 + kJ * .006), rate * 1.04, .025, -pan * .5);
+      if (o.glass) { play(any('glassH', 2), v(.5 + kJ * .004), 1, .02, pan); for (let i = 0; i < 3; i++) play('glassM0', .16 - i * .04, 1.25 + Math.random() * .4, .25 + i * .18 + Math.random() * .1, pan * .7); }
     },
     scrape(level) { loop('metalL0', level * .45, .55 + level * .45); },
     crashOld(imp) {

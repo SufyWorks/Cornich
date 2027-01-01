@@ -213,20 +213,22 @@ export function makeEvents(ctx) {
     timerEl.querySelector('.t').textContent = fmt(R.t); timerEl.querySelector('.c').textContent = `${R.k}/${d.cps.length}`;
   };
   // ---------- the events tab: every event, your best, medals, and a button to go there ----------
-  const tab = document.createElement('div'); tab.id = 'evTab'; root.appendChild(tab);
+  const tab = document.createElement('div'); tab.id = 'evTab'; (document.getElementById('evHost') || root).appendChild(tab);
+  const closeMenu = () => { const r = document.getElementById('resume'); if (r && document.getElementById('menu').classList.contains('on')) r.click(); const bm = document.getElementById('bigmap'), bc = document.getElementById('bmClose'); if (bm && bc && bm.classList.contains('on')) bc.click(); };
   const medalChip = id => { const m = P.ev.done[id] || 0; return m >= 3 ? '<em style="background:#ffd60a">Gold</em>' : m >= 2 ? '<em style="background:#d9dde0">Silver</em>' : m >= 1 ? '<em style="background:#d39a5c">Bronze</em>' : m ? '<em style="background:#fff">Done</em>' : ''; };
   const renderTab = () => {
-    const open = !!P.ev.tabOpen, best = id => P.ev.best[id] ? fmt(P.ev.best[id]) : '–';
+    const open = true, best = id => P.ev.best[id] ? fmt(P.ev.best[id]) : '–';
     const topTrap = Math.max(0, ...Object.values(P.ev.traps || {})), topJump = Math.max(0, ...Object.values(P.ev.jumps || {}));
     tab.className = open ? 'open' : '';
-    tab.innerHTML = `<button class="hd" data-a="toggle" aria-expanded="${open}"><b>Events</b><span>${routeDefs.length} races · ${P.ev.tokens.length}/${tokens.length} tokens</span><i>${open ? '–' : '+'}</i><kbd>L</kbd></button>
+    tab.innerHTML = `<div class="hd"><span>${routeDefs.length} races. ${P.ev.tokens.length} of ${tokens.length} tokens found. Yellow markers on the map. Drive to one and press G, or start from here.</span></div>
       ${open ? `<div class="list">${routeDefs.map(d => `<div class="ev${run && run.def === d ? ' on' : ''}"><div class="t"><b>${d.name}</b>${medalChip(d.id)}</div><div class="m">${(d.L / 1000).toFixed(1)} km · best ${best(d.id)} · gold ${fmt(d.target.gold)}</div>
         <div class="b"><button data-a="race" data-id="${d.id}">Race</button><button data-a="trial" data-id="${d.id}">Time trial${P.ev.ghost && P.ev.ghost[d.id] ? ' + ghost' : ''}</button><button data-a="go" data-id="${d.id}">Go there</button></div></div>`).join('')}
         <div class="sum"><span>Race wins</span><b>${P.ev.wins || 0}</b><span>Deliveries</span><b>${P.ev.jobs || 0}</b><span>Top speed trap</span><b>${Math.round(topTrap)} km/h</b><span>Longest jump</span><b>${topJump.toFixed(1)} m</b></div>
         <div class="b"><button data-a="job">${job ? 'Cancel delivery job' : 'New delivery job'}</button>${run ? '<button data-a="quit">Quit the run</button>' : ''}</div></div>` : ''}`;
   };
   tab.addEventListener('click', e => { const b = e.target.closest('button[data-a]'); if (!b) return; const a = b.dataset.a, d = routeDefs.find(r => r.id === b.dataset.id);
-    if (a === 'toggle') { P.ev.tabOpen = !P.ev.tabOpen; save(); }
+    if (a !== 'toggle') closeMenu();
+    if (a === 'toggle') { }
     else if (a === 'race' || a === 'trial') ctx.fade(() => startRun(d, a), d.name);
     else if (a === 'go') ctx.fade(() => { prep(d); const S = along(d, -14, 1.5, {}), car = ctx.car(); car.place(S.x, S.z, S.yaw, S.h); car.vel.set(0, 0, 0); }, d.name);
     else if (a === 'job') { if (job) endJob(false, ''); else newJob(); } else if (a === 'quit' && run) { endRun(false); toast('Run cancelled', ''); }
@@ -349,7 +351,6 @@ export function makeEvents(ctx) {
   };
   const key = code => {
     if (code === 'KeyG') { if ($('#evCard').style.display === 'block') return false; if (run) { endRun(false); toast('Run cancelled', ''); return true; } if (near) { startRun(near, 'race'); return true; } return false; }
-    if (code === 'KeyL') { P.ev.tabOpen = !P.ev.tabOpen; save(); renderTab(); return true; }
     if (code === 'KeyJ') { if (job) endJob(false, 'Press J for a new one'); else newJob(); renderTab(); return true; }
     return false;
   };

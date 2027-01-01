@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { heightAt, landDist } from './terrain.js';
 import { roadDist } from './roads.js';
+import { paved } from './village.js';
+import { occupied } from './buildings.js';
 import { shared } from './env.js';
 
 export function makeTufts(scene, R, { count = 7000, radius = 72 } = {}) {
@@ -42,7 +44,7 @@ export function makeTufts(scene, R, { count = 7000, radius = 72 } = {}) {
       const d = Math.hypot(x - cx, z - cz), h = heightAt(x, z);
       if (d > radius || h < 1.2 || landDist(x, z) < 10) { im.setMatrixAt(i, Z); continue; }
       const sl = Math.abs(heightAt(x + 1.5, z) - heightAt(x - 1.5, z)) + Math.abs(heightAt(x, z + 1.5) - heightAt(x, z - 1.5));
-      if (sl > 2.2 || roadDist(R, x, z) < .7) { im.setMatrixAt(i, Z); continue; }
+      if (sl > 2.2 || roadDist(R, x, z) < .7 || paved(x, z) || occupied(x, z)) { im.setMatrixAt(i, Z); continue; }
       const fade = Math.min(1, (radius - d) / 18), s = P[i * 4 + 3] * fade;
       M.compose(V.set(x, h - .04, z), Q.setFromAxisAngle(Y, P[i * 4 + 2]), S.set(.95 * s, .55 * s, .95 * s)); im.setMatrixAt(i, M);
     }

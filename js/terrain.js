@@ -146,8 +146,8 @@ function terrainMaterial(low) {
       c = mix(c, sand, smoothstep(3.2, 1.6, y + n2 * .8) * (1. - smoothstep(.3, .6, slope)));
       // the city: pavements, squares and yards paved in stone, with some concrete and wear
       { float urb = smoothstep(.3, .65, texture2D(uUrban, (vWP.xz + 2000.) / 4000.).r) * (1. - smoothstep(.35, .6, slope));
-        vec3 pave = texture2D(paversC, vWP.xz * .62).rgb * vec3(1.05, 1.02, .97) * (.8 + .35 * texture2D(concreteC, vWP.xz * .021).r), conc = texture2D(concreteC, vWP.xz * .14).rgb * .9;
-        c = mix(c, mix(pave, conc, smoothstep(.55, .75, n2)) * (.9 + .2 * n1), urb); }
+        vec3 pave = texture2D(paversC, vWP.xz * .4).rgb * (.86 + .28 * texture2D(concreteC, vWP.xz * .021).r), conc = texture2D(concreteC, vWP.xz * .14).rgb * .9;
+        c = mix(c, mix(pave, conc, smoothstep(.7, .9, n2) * .5) * (.92 + .16 * n1), urb); }
       c = mix(c, sand * .55, smoothstep(.6, -.4, y));                                    // wet sand and the sea floor
       c *= 1. - uWet * .25;
       diffuseColor.rgb = c;`)

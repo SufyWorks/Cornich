@@ -5,13 +5,13 @@ import * as THREE from 'three';
 import { heightAt } from './terrain.js';
 
 const CSS = `
-#modeGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s1)}
+#modeGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s1)}
 #modeGrid button{position:relative;text-align:left;padding:10px 12px 10px 14px;border:0;background:var(--panel-2);color:var(--white);font:inherit;cursor:pointer;display:grid;gap:2px;min-height:64px}
 #modeGrid button b{font:900 var(--t4) var(--font);font-style:italic;letter-spacing:.2px}
 #modeGrid button span{font-size:var(--t1);color:var(--grey);line-height:1.3}
 #modeGrid button[aria-pressed=true]{background:rgba(255,214,10,.14);box-shadow:inset 4px 0 0 var(--yellow)}
 #modeGrid button:disabled{cursor:default;opacity:.55}
-#modeGrid button em{position:absolute;top:8px;right:8px;font-style:normal;font-size:10px;font-weight:700;padding:1px 6px;background:var(--line);color:var(--grey)}
+#modeGrid button em{position:static;justify-self:start;margin-bottom:2px;font-style:normal;font-size:10px;font-weight:700;padding:1px 6px;background:var(--line);color:var(--grey)}
 #modeGrid button:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
 #modeOverlay{position:fixed;inset:0;display:none;place-items:center;background:rgba(0,0,0,.45);z-index:60}
 #modeOverlay.on{display:grid}
@@ -29,7 +29,9 @@ const CSS = `
 #skill .log{font-size:var(--t2);color:rgba(255,255,255,.85);text-shadow:0 1px 6px rgba(0,0,0,.7);min-height:18px}
 #skill.broken .now{color:var(--led-r)}
 #skill.banked .now{color:var(--led-g)}
-#job{position:fixed;left:50%;top:var(--s2);transform:translateX(-50%);display:none;gap:0;z-index:21;pointer-events:none}
+#job{position:fixed;left:50%;top:var(--s2);transform:translateX(-50%);display:none;gap:0;z-index:5;pointer-events:none}
+body.paused #job,body.paused #skill,body.cine #job{display:none!important}
+#job .box:first-of-type{min-width:220px} #job .box b{white-space:nowrap}
 #job.on{display:flex}
 #job .tag{background:var(--yellow);color:#000;font:900 var(--t4) var(--font);font-style:italic;padding:10px 16px;display:flex;align-items:center;clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,0 100%)}
 #job .box{background:var(--panel);padding:8px 16px;display:grid;gap:2px;min-width:150px}
@@ -49,12 +51,12 @@ const CSS = `
 `;
 
 export const MODES = [
-  { id: 'free', name: 'Free Drive', desc: 'The whole coast and mountain. Speed traps, jumps and 30 tokens to find.' },
-  { id: 'taxi', name: 'Taxi', desc: 'Pick up fares along the road. Every passenger wants a different ride.' },
-  { id: 'delivery', name: 'Delivery', desc: 'Fragile, urgent and heavy loads. Break it and you don\'t get paid.' },
-  { id: 'attack', name: 'Time Attack', desc: 'Races against rivals and time trials against your ghost.' },
-  { id: 'police', name: 'Police Chase', desc: 'Outrun the police along the coast, or be the police.', soon: true },
-  { id: 'career', name: 'Career', desc: 'Start with nothing. Earn, buy, upgrade.', soon: true },
+  { id: 'free', name: 'Free Drive', desc: 'The whole coast and mountain' },
+  { id: 'taxi', name: 'Taxi', desc: 'Fares along the coast' },
+  { id: 'delivery', name: 'Delivery', desc: 'Fragile, urgent, heavy' },
+  { id: 'attack', name: 'Time Attack', desc: 'Races and time trials' },
+  { id: 'police', name: 'Police Chase', desc: 'Run, or chase', soon: true },
+  { id: 'career', name: 'Career', desc: 'Start with nothing', soon: true },
 ];
 
 const STOPS = [['Marina', .012], ['Marina beach', .07], ['Cliff road lay-by', .14], ['The cove', .215], ['Lighthouse point', .29], ['Porto harbour', .365],
@@ -87,12 +89,12 @@ export function makeModes(ctx) {
     <div id="modeOverlay" role="dialog" aria-label="Choose a mode"><div class="wrap glass"><h2>Choose a mode</h2><p>Skill points from drifts, near misses and jumps count in every mode.</p><div id="modeGrid2"></div><p><kbd>N</kbd> opens this any time. <kbd>Esc</kbd> closes it.</p></div></div>`);
 
   // ---------- the road network as a graph, for routes and distances ----------
-  const V = [], adj = [], vid = (x, z) => { V.push({ x, z }); adj.push([]); return V.length - 1; }, link = (a, b) => { const d = Math.hypot(V[a].x - V[b].x, V[a].z - V[b].z); adj[a].push([b, d]); adj[b].push([a, d]); };
+  const V = [], adj = [], vid = (x, z, h = 0) => { V.push({ x, z, h }); adj.push([]); return V.length - 1; }, link = (a, b) => { const d = Math.hypot(V[a].x - V[b].x, V[a].z - V[b].z); adj[a].push([b, d]); adj[b].push([a, d]); };
   const nodeV = new Map(), roadsF = ctx.R.roads.filter(r => r.e && r.e.follow && r.C && r.C.length > 1);
-  const nv = n => { if (!n) return -1; if (!nodeV.has(n)) nodeV.set(n, vid(n.x, n.z)); return nodeV.get(n); };
+  const nv = n => { if (!n) return -1; if (!nodeV.has(n)) nodeV.set(n, vid(n.x, n.z, n.h || 0)); return nodeV.get(n); };
   for (const r of roadsF) { let prev = nv(r.a); const step = Math.max(1, Math.round(r.C.length / Math.max(2, r.C.length / 4)));
-    r.gv = []; for (let i = 0; i < r.C.length; i += 4) { const v = vid(r.C[i].x, r.C[i].z); r.gv.push([i, v]); if (prev >= 0) link(prev, v); prev = v; }
-    const last = vid(r.C[r.C.length - 1].x, r.C[r.C.length - 1].z); r.gv.push([r.C.length - 1, last]); link(prev, last); const nb = nv(r.b); if (nb >= 0) link(last, nb); void step; }
+    r.gv = []; for (let i = 0; i < r.C.length; i += 4) { const v = vid(r.C[i].x, r.C[i].z, r.C[i].h); r.gv.push([i, v]); if (prev >= 0) link(prev, v); prev = v; }
+    const last = vid(r.C[r.C.length - 1].x, r.C[r.C.length - 1].z, r.C[r.C.length - 1].h); r.gv.push([r.C.length - 1, last]); link(prev, last); const nb = nv(r.b); if (nb >= 0) link(last, nb); void step; }
   const GC = 40, grid = new Map(); V.forEach((p, i) => { const k = Math.floor(p.x / GC) + ',' + Math.floor(p.z / GC); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i); });
   const nearestV = (x, z) => { let b = -1, bd = 1e18; for (let r = 0; r <= 3 && b < 0; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const l = grid.get((Math.floor(x / GC) + i) + ',' + (Math.floor(z / GC) + j)); if (l) for (const v of l) { const d = (V[v].x - x) ** 2 + (V[v].z - z) ** 2; if (d < bd) { bd = d; b = v; } } }
     if (b < 0) V.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; b = i; } }); return { v: b, d: Math.sqrt(bd) }; };
@@ -109,6 +111,26 @@ export function makeModes(ctx) {
   named('oldroad', [['Valley farm', .25], ['Old road spring', .62], ['Chestnut bend', .88]]);
   named('ridge', [['Ridge pass', .3], ['Eagle rock', .55], ['Valley lookout', .82]]);
   for (const r of roadsF.filter(r => r.e.name === 'spur')) { const c = r.C[r.C.length - 1], p = ctx.places && ctx.places.find(q => Math.hypot(q.x - c.x, q.z - c.z) < 60); stops.push(roadside(r.C[Math.max(0, r.C.length - 3)], p ? p.name : 'Road end', r)); }
+  // how long a quick, clean driver takes along a route: a speed limit at every point from the bend radius (grip) and
+  // the climb, then the accelerations a road car manages between them (starting and stopping at rest)
+  const driveTime = (from, to) => {
+    const rt = routeTo(to), path = []; let w = from.v, n = 0; while (w >= 0 && n++ < 5000) { path.push(V[w]); if (w === to.v) break; w = rt.nxt[w]; }
+    path.reverse();   // walked from the drop-off back to the pickup; drive it the other way so climbs count as climbs
+    if (path.length < 3) return Math.hypot(to.x - from.x, to.z - from.z) / 15;
+    const N = path.length, lim = new Float64Array(N), ds = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = path[Math.max(0, i - 2)], b = path[i], c = path[Math.min(N - 1, i + 2)], ab = Math.hypot(b.x - a.x, b.z - a.z), bc = Math.hypot(c.x - b.x, c.z - b.z), ac = Math.hypot(c.x - a.x, c.z - a.z);
+      const cross = Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)), R = cross > 1e-6 ? ab * bc * ac / (2 * cross) : 1e4;
+      const grade = ac > 1 ? (c.h - a.h) / ac : 0;
+      lim[i] = Math.min(31, Math.sqrt(7.2 * R)) * (1 - Math.min(.45, Math.max(0, grade) * 2.4));
+      if (i) ds[i] = Math.hypot(b.x - path[i - 1].x, b.z - path[i - 1].z);
+    }
+    lim[0] = lim[N - 1] = 2;
+    for (let i = 1; i < N; i++) lim[i] = Math.min(lim[i], Math.sqrt(lim[i - 1] ** 2 + 2 * 3.4 * ds[i]));
+    for (let i = N - 2; i >= 0; i--) lim[i] = Math.min(lim[i], Math.sqrt(lim[i + 1] ** 2 + 2 * 6.5 * ds[i + 1]));
+    let t = 0; for (let i = 1; i < N; i++) t += ds[i] / Math.max(1.5, (lim[i] + lim[i - 1]) / 2);
+    return t;
+  };
   const routeFrom = new Map(); const routeTo = stop => { if (!routeFrom.has(stop.v)) routeFrom.set(stop.v, dijkstra(stop.v)); return routeFrom.get(stop.v); };
 
   // ---------- beacons ----------
@@ -180,8 +202,8 @@ export function makeModes(ctx) {
     const ra = routeTo(a), cand = stops.filter(s => s !== a && ra.dist[s.v] > 1000 && ra.dist[s.v] < (mode === 'taxi' ? 5200 : 6500)), b = cand.length ? cand[Math.floor(rnd() * cand.length)] : stops.find(s => s !== a);
     const dist = ra.dist[b.v];
     job = { a, b, dist, stage: 'pickup', t: 0, limit: 0, meter: 100, hits: 0, still: 0, wrong: 0 };
-    if (mode === 'taxi') { job.rider = RIDERS[Math.floor(rnd() * RIDERS.length)]; job.name = NAMES[Math.floor(rnd() * NAMES.length)]; job.limit = Math.round(dist / 14.5 * job.rider.time + 25); }
-    else { job.cargo = CARGO[Math.floor(rnd() * CARGO.length)]; job.limit = Math.round(dist / 15.5 * job.cargo.time + 22); }
+    if (mode === 'taxi') { job.rider = RIDERS[Math.floor(rnd() * RIDERS.length)]; job.name = NAMES[Math.floor(rnd() * NAMES.length)]; job.ideal = driveTime(b, a); job.limit = Math.round(job.ideal * 1.4 * job.rider.time + 20); }
+    else { job.cargo = CARGO[Math.floor(rnd() * CARGO.length)]; job.ideal = driveTime(b, a); job.limit = Math.round(job.ideal * 1.42 * job.cargo.time + 20); }
     showBeacon(pickBeacon, a); dropBeacon.visible = false;
     ctx.say(mode === 'taxi' ? `Fare waiting at ${a.name}. Follow the blue line on the map.` : `Load waiting at ${a.name}. Follow the blue line on the map.`, 3.5);
   };
@@ -245,7 +267,7 @@ export function makeModes(ctx) {
   const closeMenu = () => { overlay.classList.remove('on'); ctx.pause && ctx.pause(false); };
   overlay.addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b && !b.disabled) { closeMenu(); start(b.dataset.mode); } else if (e.target === overlay) closeMenu(); });
   // the overlay's cards share the start screen's look
-  { const st = document.createElement('style'); st.textContent = '#modeGridIn button{position:relative;text-align:left;padding:10px 12px 10px 14px;border:0;background:var(--panel-2);color:var(--white);font:inherit;cursor:pointer;display:grid;gap:2px;min-height:72px}#modeGridIn button b{font:900 var(--t4) var(--font);font-style:italic}#modeGridIn button span{font-size:var(--t1);color:var(--grey);line-height:1.3}#modeGridIn button[aria-pressed=true]{background:rgba(255,214,10,.14);box-shadow:inset 4px 0 0 var(--yellow)}#modeGridIn button:disabled{cursor:default;opacity:.55}#modeGridIn button em{position:absolute;top:8px;right:8px;font-style:normal;font-size:10px;font-weight:700;padding:1px 6px;background:var(--line);color:var(--grey)}#modeGridIn button:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}'; document.head.appendChild(st); }
+  { const st = document.createElement('style'); st.textContent = '#modeGridIn button{position:relative;text-align:left;padding:10px 12px 10px 14px;border:0;background:var(--panel-2);color:var(--white);font:inherit;cursor:pointer;display:grid;gap:2px;min-height:72px}#modeGridIn button b{font:900 var(--t4) var(--font);font-style:italic}#modeGridIn button span{font-size:var(--t1);color:var(--grey);line-height:1.3}#modeGridIn button[aria-pressed=true]{background:rgba(255,214,10,.14);box-shadow:inset 4px 0 0 var(--yellow)}#modeGridIn button:disabled{cursor:default;opacity:.55}#modeGridIn button em{position:static;justify-self:start;margin-bottom:2px;font-style:normal;font-size:10px;font-weight:700;padding:1px 6px;background:var(--line);color:var(--grey)}#modeGridIn button:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}'; document.head.appendChild(st); }
 
   const start = id => {
     if (MODES.find(m => m.id === id)?.soon) return;
@@ -265,6 +287,6 @@ export function makeModes(ctx) {
     },
     route: () => { if (!job || job.carV === undefined) return []; const rt = routeTo(job.stage === 'pickup' ? job.a : job.b), o = []; let w = job.carV, n = 0; while (w >= 0 && n++ < 400) { o.push(V[w]); w = rt.nxt[w]; } return o; },
     pins: () => job ? [{ x: (job.stage === 'pickup' ? job.a : job.b).x, z: (job.stage === 'pickup' ? job.a : job.b).z, col: job.stage === 'pickup' ? '#ffd60a' : '#2f7bff', n: (job.stage === 'pickup' ? 'Pick up: ' : 'Drop off: ') + (job.stage === 'pickup' ? job.a : job.b).name }] : [],
-    debug: () => ({ mode, job: job && { stage: job.stage, a: job.a.name, b: job.b.name, t: job.t, meter: job.meter, dist: job.dist, routeD: job.routeD }, chain: SK.chain, mult: SK.mult, cash: P.cash, stops: stops.map(s => [s.name, Math.round(s.x), Math.round(s.z)]) }),
+    debug: () => ({ mode, job: job && { stage: job.stage, a: job.a.name, b: job.b.name, t: job.t, limit: job.limit, ideal: job.ideal, meter: job.meter, dist: job.dist, routeD: job.routeD }, chain: SK.chain, mult: SK.mult, cash: P.cash, stops: stops.map(s => [s.name, Math.round(s.x), Math.round(s.z)]) }),
   };
 }

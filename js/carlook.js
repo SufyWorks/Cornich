@@ -111,7 +111,11 @@ export function makeProbe(renderer) {
       cam.position.set(car.pos.x, car.pos.y + .6, car.pos.z); cam.updateMatrixWorld(true);
       root.visible = false; renderer.shadowMap.autoUpdate = false; renderer.xr.enabled = false;
       try {
+        // the sky dome sits 20 km out, far past this camera's 380 m reach, so without a background every sky direction
+        // reflected black and the paint went black on open roads. Fill the background with the sky's own lighting.
+        const bg = scene.background, bgI = scene.backgroundIntensity; if (!bg && scene.environment) { scene.background = scene.environment; scene.backgroundIntensity = scene.environmentIntensity ?? 1; }
         const c = cam.children[face]; renderer.setRenderTarget(rt, face); renderer.render(scene, c);
+        scene.background = bg; scene.backgroundIntensity = bgI;
         face = (face + 1) % 6; if (face === 0) rt.texture.needsPMREMUpdate = true;
       } catch (e) { ok = false; console.warn('reflection probe off', e); }
       renderer.setRenderTarget(prevRT); renderer.shadowMap.autoUpdate = sm; renderer.xr.enabled = prevXr; root.visible = true;

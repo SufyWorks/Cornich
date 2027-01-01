@@ -104,7 +104,8 @@ function planGrid(x0, z0, x1, z1, S = 16) {
 }
 // smooth a planned grid path (corner cutting) and space its points about 14 m apart
 function smoothPlan(pts, from, to) {
-  for (let it = 0; it < 3; it++) { const o = [pts[0]]; for (let q = 0; q < pts.length - 1; q++) { const a = pts[q], b = pts[q + 1]; o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } o.push(pts[pts.length - 1]); pts = o; }
+  pts = [from, ...pts.filter(p => Math.hypot(p[0] - from[0], p[1] - from[1]) > 12 && Math.hypot(p[0] - to[0], p[1] - to[1]) > 12), to];
+  for (let it = 0; it < 4; it++) { const o = [pts[0]]; for (let q = 0; q < pts.length - 1; q++) { const a = pts[q], b = pts[q + 1]; o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } o.push(pts[pts.length - 1]); pts = o; }
   const out = [from]; let acc = 0; for (let q = 1; q < pts.length; q++) { acc += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); if (acc >= 14) { out.push(pts[q]); acc = 0; } }
   const keep = out.filter((p, i) => i === 0 || (Math.hypot(p[0] - from[0], p[1] - from[1]) > 20 && Math.hypot(p[0] - to[0], p[1] - to[1]) > 20)); keep.push(to); return keep;
 }
@@ -118,14 +119,15 @@ export function layout() {
   const node = (id, x, z) => { if (!nodes.has(id)) nodes.set(id, { id, x, z, h: 0, arms: [] }); return nodes.get(id); };
   const nearI = (x, z) => { let b = 0, bd = 1e18; P.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < bd) { bd = d; b = i; } }); return b; };
   // junctions on the corniche
-  const J = [['jOld', -1380, 1080], ['jCove', -96, 1133], ['jLight', 470, 1300], ['jPorto', 1150, 950], ['jSpring', 1244, -497], ['jFir', 663, -700]].map(([id, x, z]) => ({ id, i: nearI(x, z) })).sort((a, b) => a.i - b.i);
+  const J = [['jOld', -1380, 1080], ['jCove', -96, 1133], ['jPorto', 1150, 950], ['jSpring', 1244, -497], ['jFir', 663, -700]].map(([id, x, z]) => ({ id, i: nearI(x, z) })).sort((a, b) => a.i - b.i);
   node('cStart', ...P[0]); node('cEnd', ...P[P.length - 1]);
   for (const j of J) node(j.id, ...P[j.i]);
   const cuts = [{ id: 'cStart', i: 0 }, ...J, { id: 'cEnd', i: P.length - 1 }];
   for (let k = 0; k < cuts.length - 1; k++) { const a = cuts[k], b = cuts[k + 1]; edges.push({ type: 'country', a: a.id, b: b.id, ctrl: P.slice(a.i, b.i + 1), grade: .12, follow: true, name: 'corniche', seg: k }); }
   // the old road: planned over the valley from near Marina up to the climb, in two legs that meet at a valley junction
   const G1 = planGrid(-1900, -1950, 1300, 1180), legs = (from, to, d0, g) => { const up = planLeg(G1, from, to, d0, g); return up && up.map(p => [p[0], p[1]]); };
-  { const A = nodes.get('jOld'), B = nodes.get('jFir'), V = [-640, 260]; node('jValley', V[0], V[1]);
+  { const A = nodes.get('jOld'), B = nodes.get('jFir'), V = (() => { let best = [-640, 260], bs = 1e9; for (let dx = -260; dx <= 260; dx += 20) for (let dz = -260; dz <= 260; dz += 20) { const x = -640 + dx, z = 260 + dz, sl = Math.abs(natural(x + 15, z) - natural(x - 15, z)) + Math.abs(natural(x, z + 15) - natural(x, z - 15)); if (sl < bs) { bs = sl; best = [x, z]; } } return best; })();   // the valley junction, on the flattest ground nearby
+    node('jValley', V[0], V[1]);
     const av0 = new Uint8Array(G1.nx * G1.nz), mk = (x, z, r, v) => { const i0 = Math.round((x - G1.x0) / G1.S), j0 = Math.round((z - G1.z0) / G1.S), k = Math.ceil(r / G1.S); for (let j = j0 - k; j <= j0 + k; j++) for (let i = i0 - k; i <= i0 + k; i++) if (i >= 0 && j >= 0 && i < G1.nx && j < G1.nz && Math.hypot(i - i0, j - j0) * G1.S <= r) av0[j * G1.nx + i] = v; };
     for (const e of edges) for (const p of e.ctrl) mk(p[0], p[1], 50, 1); mk(A.x, A.z, 80, 0); mk(B.x, B.z, 70, 0);
     const l1 = legs([A.x, A.z - 30], V, dirIndex(0, -1), .2), l2u = planLeg(G1, [V[0] + 20, V[1] - 20], [B.x, B.z + 30], dirIndex(1, -1), .2, av0), l2 = l2u && l2u.map(p => [p[0], p[1]]);
@@ -138,12 +140,14 @@ export function layout() {
     for (const e of edges) for (let q = 0; q < e.ctrl.length; q++) mark(e.ctrl[q][0], e.ctrl[q][1], 70, 1);
     mark(S.x, S.z, 110, 0); mark(V[0], V[1], 120, 0);
     const legsA = (from, to, d0, g) => { const up = planLeg(G1, from, to, d0, g, av); return up && up.map(p => [p[0], p[1]]); };
-    const r1 = legsA([S.x - 30, S.z + 10], W1, dirIndex(-1, 0), .2), r2 = r1 && legsA([W1[0] - 20, W1[1] + 20], [V[0] - 10, V[1] - 30], dirIndex(-1, 1), .2);
-    if (r1 && r2) { const pts = smoothPlan([...r1, ...r2], [S.x, S.z], V); edges.push({ type: 'country', a: 'cEnd', b: 'jValley', ctrl: pts, grade: .14, follow: true, name: 'ridge' }); } }
+    const r1 = legsA([S.x - 30, S.z + 10], W1, dirIndex(-1, 0), .2), r2 = r1 && legsA(r1[r1.length - 1], [V[0] - 10, V[1] - 30], dirIndex(r1[r1.length - 1][0] - r1[Math.max(0, r1.length - 4)][0], r1[r1.length - 1][1] - r1[Math.max(0, r1.length - 4)][1]), .2);   // carry on in the same direction where the halves meet
+    if (r1 && r2) { const pts = smoothPlan([...r1, ...r2.slice(1)], [S.x, S.z], V); edges.push({ type: 'country', a: 'cEnd', b: 'jValley', ctrl: pts, grade: .14, follow: true, name: 'ridge' }); } }
   // spurs: each ends at a place
   const spur = (from, id, name, kind, pts) => { const A = nodes.get(from), E = pts[pts.length - 1]; node(id, E[0], E[1]); edges.push({ type: 'country', a: from, b: id, ctrl: [[A.x, A.z], ...pts], grade: .16, follow: true, name: 'spur' }); PLACES2.push({ name, x: E[0], z: E[1], kind }); };
   { const A = nodes.get('jCove'); spur('jCove', 'pCove', 'Cove beach', 'beach', [[A.x - 40, coastZ(A.x - 40) - 20], [A.x - 110, coastZ(A.x - 110) - 16], [A.x - 190, coastZ(A.x - 190) - 16]]); }
-  { const A = nodes.get('jLight'), tx = 400, tz = coastZ(400) - 34; spur('jLight', 'pLight', 'Lighthouse', 'view', [[(A.x + tx) / 2 + 15, (A.z + tz) / 2], [tx, tz]]); }
+  // the lighthouse headland is a bench 25 m under a cliff with no room for a lane down to it, so it is a stop on the
+  // corniche at the cliff top instead (a side road there either stepped off a junction pad or dropped at 60%)
+  { const q = P[nearI(440, 1398)]; PLACES2.push({ name: 'Lighthouse', x: q[0], z: q[1], kind: 'view' }); }
   { const A = nodes.get('jPorto'), z0 = coastZ(A.x) - 18; spur('jPorto', 'pQuay', 'Porto harbour quay', 'quay', [[A.x + 8, (A.z + z0) / 2], [A.x + 30, z0], [A.x + 160, coastZ(A.x + 160) - 18], [A.x + 280, coastZ(A.x + 280) - 20]]); }
   { const A = nodes.get('jSpring'), G = planGrid(900, -1300, 1950, -200), T = [1640, -900];
     const up = planLeg(G, [A.x + 20, A.z], T, dirIndex(1, -.3), .22);
@@ -192,6 +196,13 @@ export function buildRoads(scene) {
   if (hw) hw.h = hw.P.map(p => L.hwyH(p[0]));
   const smooth = (h, P, win) => { const S = cum(P), out = h.slice(); for (let i = 0; i < h.length; i++) { let s = 0, w = 0; for (let k = i; k >= 0 && S[i] - S[k] < win; k--) { s += h[k]; w++; } for (let k = i + 1; k < h.length && S[k] - S[i] < win; k++) { s += h[k]; w++; } out[i] = s / w; } return out; };
   const gradeLimit = (h, P, g) => { const S = cum(P); for (let i = 1; i < h.length; i++) h[i] = Math.min(h[i], h[i - 1] + g * (S[i] - S[i - 1])); for (let i = h.length - 2; i >= 0; i--) h[i] = Math.min(h[i], h[i + 1] + g * (S[i + 1] - S[i])); return h; };
+  // the corniche gets one continuous height profile, so its junctions sit on its own smooth slope
+  { const segs = R.roads.filter(r => r.e && r.e.name === 'corniche').sort((a, b) => a.e.seg - b.e.seg);
+    if (segs.length) { const P = [], own = []; segs.forEach((r, k) => r.P.forEach((p, i) => { if (k && i === 0) return; P.push(p); own.push([k, i]); }));
+      let h = P.map(p => Math.max(1.2, natural(p[0], p[1]))); h = smooth(smooth(h, P, 24), P, 24); h = smooth(smooth(h, P, 30), P, 30);
+      const g = segs[0].e.grade, cut = gradeLimit(h.slice(), P, g), fill = gradeLimit(h.map(v => -v), P, g).map(v => -v);
+      h = smooth(smooth(smooth(h.map((v, i) => (cut[i] + fill[i]) / 2), P, 34), P, 34), P, 34);
+      segs.forEach(r => { r.h = new Array(r.P.length); }); own.forEach(([k, i], j) => { segs[k].h[i] = h[j]; }); segs.forEach((r, k) => { if (k) r.h[0] = segs[k - 1].h[segs[k - 1].h.length - 1]; }); } }
   for (const r of R.roads) {
     if (r.h) continue;
     if (r.type === 'ramp' && r.e.merge) continue;
@@ -203,12 +214,14 @@ export function buildRoads(scene) {
       h = smooth(h.map((v, i) => (cut[i] + fill[i]) / 2), r.P, 30); }
     r.h = h;
   }
-  for (const n of nodes.values()) { const ends = n.arms.filter(a => a.road.h).map(a => a.end === 0 ? a.road.h[0] : a.road.h[a.road.h.length - 1]); if (ends.length) n.h = ends.reduce((s, v) => s + v, 0) / ends.length; }
+  for (const n of nodes.values()) { const cor = n.arms.filter(a => a.road.h && a.road.e && a.road.e.name === 'corniche'), use = cor.length ? cor : n.arms.filter(a => a.road.h); const ends = use.map(a => a.end === 0 ? a.road.h[0] : a.road.h[a.road.h.length - 1]); if (ends.length) n.h = ends.reduce((s, v) => s + v, 0) / ends.length; }
   for (const r of R.roads) {
     if (!r.h || r.type === 'hwy') continue;
-    const S = cum(r.P), Lt = S[S.length - 1], blend = Math.min(60, Lt / 2.2);
+    const S = cum(r.P), Lt = S[S.length - 1];
     const d0 = r.a ? r.a.h - r.h[0] : 0, d1 = r.b ? r.b.h - r.h[r.h.length - 1] : 0;
-    r.h = r.h.map((v, i) => v + d0 * (1 - sstep(0, blend, S[i])) + d1 * (1 - sstep(0, blend, Lt - S[i])));
+    // ease each end into its junction over a distance that keeps the added slope gentle (about 9% at most)
+    const b0 = Math.max(30, Math.min(Lt * .45, Math.abs(d0) / .09 * 1.6)), b1 = Math.max(30, Math.min(Lt * .45, Math.abs(d1) / .09 * 1.6));
+    r.h = r.h.map((v, i) => v + d0 * (1 - sstep(0, b0, S[i])) + d1 * (1 - sstep(0, b1, Lt - S[i])));
   }
   for (const r of R.roads) {
     if (r.h) continue;
@@ -217,6 +230,20 @@ export function buildRoads(scene) {
   }
   // junctions: trim each arm back from the node and build a plate with curved corners
   for (const n of nodes.values()) if (n.arms.length >= 2) buildJunction(n, R);
+  // every arm must arrive at its junction pad at the pad's height. The blend above aims at the node, but each arm is
+  // then cut back 10-35 m from it, so on a 10% grade it stopped a metre or two above or below the pad: a step at
+  // every junction. Bring the cut end itself to the pad height and ease into the road behind it.
+  for (const r of R.roads) {
+    if (!r.h || !r.P || r.P.length < 2) continue;
+    const S = cum(r.P), Lt = S[S.length - 1];
+    const hAt = s => { let k = 1; while (k < S.length - 1 && S[k] < s) k++; const f = (s - S[k - 1]) / ((S[k] - S[k - 1]) || 1); return r.h[k - 1] + (r.h[k] - r.h[k - 1]) * f; };
+    for (const end of [0, 1]) {
+      const isJ = end ? r.j1 : r.j0, node = end ? r.b : r.a; if (!isJ || !node) continue;
+      const t = (end ? r.trim1 : r.trim0) || 0, sCut = end ? Lt - t : t, d = node.h - hAt(sCut); if (Math.abs(d) < .02) continue;
+      const L = Math.min(Lt * .45, Math.max(55, Math.abs(d) / .035));
+      r.h = r.h.map((v, i) => { const u = end ? (Lt - S[i]) - t : S[i] - t; return v + d * (u <= 0 ? 1 : 1 - sstep(0, L, u)); });
+    }
+  }
   // meshes
   for (const r of R.roads) { trimmed(r); if (r.C) for (const c of r.C) c.raised = c.h - heightAt(c.x, c.z) > (r.e && r.e.follow ? 26 : 1.8); }
   // the corniche as one road again, its segments end to end, for the events, the jobs and the scenery along it

@@ -56,7 +56,7 @@ function signAtlas() {
     g.fillStyle = bg; g.fillRect(x, y, 256, 128);
     g.strokeStyle = light ? '#7a6a4a' : 'rgba(255,255,255,.35)'; g.lineWidth = 4; g.strokeRect(x + 6, y + 6, 244, 116);
     g.fillStyle = light ? '#2a2420' : (i % 3 === 0 ? '#f2c14e' : '#f4efe4'); g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = '700 46px "Titillium Web", "Segoe UI", sans-serif'; g.fillText(en, x + 128, y + 46, 230);
+    g.font = '700 46px "Barlow", "Segoe UI", sans-serif'; g.fillText(en, x + 128, y + 46, 230);
     g.font = '600 34px "Noto Naskh Arabic", "Segoe UI", Tahoma, sans-serif'; g.direction = 'rtl'; g.fillText(ar, x + 128, y + 94, 230); g.direction = 'ltr';
   });
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
@@ -181,6 +181,7 @@ const occKey = (i, j) => i + ',' + j;
 function footprintPts(b, grow = 0) { const pts = []; for (let a = -1; a <= 1; a += .5) for (let c = -1; c <= 1; c += .5) pts.push([b.x + b.tx * (b.hx + grow) * a + b.nx * (b.hz + grow) * c, b.z + b.tz * (b.hx + grow) * a + b.nz * (b.hz + grow) * c]); return pts; }
 function free(b, gap) { for (const [x, z] of footprintPts(b, gap)) if (OCC.has(occKey(Math.floor(x / OC), Math.floor(z / OC)))) return false; return true; }
 function mark(b, id) { const r = Math.hypot(b.hx, b.hz) + 2; for (let x = b.x - r; x <= b.x + r; x += OC / 2) for (let z = b.z - r; z <= b.z + r; z += OC / 2) { const dx = x - b.x, dz = z - b.z, lx = dx * b.tx + dz * b.tz, lz = dx * b.nx + dz * b.nz; if (Math.abs(lx) < b.hx + 1 && Math.abs(lz) < b.hz + 1) OCC.set(occKey(Math.floor(x / OC), Math.floor(z / OC)), id); } }
+export function markLot(x, z, hx, hz, tx, tz) { mark({ x, z, hx, hz, tx, tz, nx: -tz, nz: tx }, 'v'); }
 export function occupied(x, z) { return OCC.has(occKey(Math.floor(x / OC), Math.floor(z / OC))); }
 function siteOK(R, b, kind, slack = 0) {
   let lo = 1e9, hi = -1e9;

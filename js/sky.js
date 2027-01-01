@@ -21,8 +21,45 @@ export class Atmosphere {
     this.weather = 'clear'; this.auto = true; this.cur = { ...WEATHERS.clear }; this.target = WEATHERS.clear; this.weatherT = 360; this.wet = 0;
     this.sky = new Sky(); this.sky.scale.setScalar(20000); scene.add(this.sky);
     // the stock sky is so bright that tone mapping turns a clear day white; bring it down and let the blue through
-    { const sm = this.sky.material; sm.uniforms.uGain = { value: .62 }; sm.fragmentShader = sm.fragmentShader.replace('uniform vec3 up;', 'uniform vec3 up;\nuniform float uGain;')
-        .replace('gl_FragColor = vec4( retColor, 1.0 );', 'retColor *= uGain; float lumS = dot(retColor, vec3(.2126, .7152, .0722)); retColor = max(vec3(0.), mix(vec3(lumS), retColor, 1.25));\n\t\t\tgl_FragColor = vec4( retColor, 1.0 );'); sm.needsUpdate = true; }
+    // the stock (Preetham) sky only knows daylight: below the horizon it goes black, and toward the sun it washes out.
+    // On top of it: a sun disc with a soft corona, deeper blue overhead, twilight (the orange glow where the sun went down,
+    // the blue hour above, the pink belt opposite), and a night sky that is navy rather than black, with the Milky Way
+    // and a faint warm glow over the villages on the horizon.
+    { const sm = this.sky.material; Object.assign(sm.uniforms, { uGain: { value: .36 }, uSunD: { value: new THREE.Vector3(0, 1, 0) }, uCloud: { value: 0 }, uTime: shared.uTime });
+      sm.fragmentShader = sm.fragmentShader.replace('uniform vec3 up;', `uniform vec3 up;
+uniform float uGain, uCloud, uTime; uniform vec3 uSunD;
+float skH(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float skN(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
+  return mix(mix(mix(skH(i), skH(i+vec3(1,0,0)), f.x), mix(skH(i+vec3(0,1,0)), skH(i+vec3(1,1,0)), f.x), f.y),
+             mix(mix(skH(i+vec3(0,0,1)), skH(i+vec3(1,0,1)), f.x), mix(skH(i+vec3(0,1,1)), skH(i+vec3(1,1,1)), f.x), f.y), f.z); }`)
+        .replace('gl_FragColor = vec4( retColor, 1.0 );', `retColor *= uGain;
+      float lumS = dot(retColor, vec3(.2126, .7152, .0722)); retColor = max(vec3(0.), mix(vec3(lumS), retColor, 1.42));
+      vec3 dir = normalize(vWorldPosition - cameraPosition); float h = dir.y, sy = uSunD.y, cs = dot(dir, uSunD);
+      vec2 dh = normalize(dir.xz + vec2(1e-5)), sh = normalize(uSunD.xz + vec2(1e-5)); float az = dot(dh, sh) * .5 + .5;
+      float clr = 1. - uCloud * .85;
+      // daytime: a richer blue toward the zenith, less milk away from the sun
+      float dayK = smoothstep(-.02, .2, sy);
+      retColor = mix(retColor, retColor * vec3(.74, .9, 1.18), dayK * smoothstep(.02, .45, h) * (1. - pow(max(cs, 0.), 6.) * .8) * clr);
+      // night and twilight
+      float k = smoothstep(-.32, -.01, sy), sunset = smoothstep(-.16, -.0, sy) * (1. - smoothstep(.0, .14, sy));
+      float hz = exp(-max(h, 0.) * 5.5), hz2 = exp(-max(h, 0.) * 14.);
+      vec3 night = mix(vec3(.022, .034, .075), vec3(.006, .011, .03), smoothstep(0., .6, h)) + vec3(.07, .045, .025) * hz2 * .8;
+      vec3 twi = mix(vec3(.13, .2, .42), vec3(.03, .07, .2), smoothstep(0., .7, h));
+      twi += mix(vec3(.42, .26, .4), vec3(1.25, .5, .16), pow(az, 3.)) * hz * smoothstep(-.3, -.02, sy) * (.4 + .6 * pow(az, 2.));
+      twi += vec3(1.4, .62, .2) * hz2 * pow(az, 6.) * sunset * 1.4;
+      vec3 low = mix(night, twi, k);
+      // the Milky Way: a soft, patchy band across the sky
+      vec3 mw = normalize(vec3(.35, .25, .9)); float band = exp(-pow(dot(dir, mw) * 4.2, 2.)) * (.45 + .9 * skN(dir * 9.) * skN(dir * 23. + 4.));
+      low += vec3(.07, .075, .09) * band * (1. - k) * smoothstep(.0, .25, h) * clr;
+      float wLow = 1. - smoothstep(-.1, .07, sy);
+      retColor = mix(retColor, low, wLow);
+      retColor += vec3(1.2, .5, .17) * hz2 * pow(az, 5.) * sunset * clr * (1. - wLow) * .9;   // the glow right after the sun dips
+      // the sun: a disc with limb darkening, a corona and a wide soft glow
+      float above = smoothstep(-.03, .01, sy) * clr;
+      vec3 sc = mix(vec3(1., .42, .12), vec3(1., .93, .82), smoothstep(.0, .3, sy));
+      float disc = smoothstep(.99994, .99996, cs), limb = .65 + .35 * smoothstep(.99994, .99999, cs);
+      retColor += sc * (disc * limb * 14. + pow(max(cs, 0.), 1400.) * 1.6 + pow(max(cs, 0.), 120.) * .22 + pow(max(cs, 0.), 12.) * .05) * above * step(-.02, h);
+			gl_FragColor = vec4( retColor, 1.0 );`); sm.needsUpdate = true; }
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true;
     const sc = this.sun.shadow.camera; sc.left = sc.bottom = -90; sc.right = sc.top = 90; sc.near = 1; sc.far = 900;
     this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -.0004; this.sun.shadow.normalBias = .4;
@@ -71,11 +108,32 @@ export class Atmosphere {
           gl_FragColor = vec4(S / max(1. - T, 1e-3), (1. - T) * fade);
         }` });
     this.clouds = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 24), cm); this.clouds.renderOrder = -1; scene.add(this.clouds);
-    // stars
-    { const n = 2600, p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const u = Math.random(), v = Math.random() * .95 + .05, th = u * Math.PI * 2, ph = Math.acos(1 - v); p[i * 3] = Math.sin(ph) * Math.cos(th) * 8500; p[i * 3 + 1] = Math.cos(ph) * 8500; p[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * 8500; }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-      this.stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false })); scene.add(this.stars); }
-    this.moon = new THREE.Mesh(new THREE.CircleGeometry(130, 32), new THREE.MeshBasicMaterial({ color: 0xf2f0e6, fog: false, transparent: true })); scene.add(this.moon);
+    // stars: a few bright ones and many faint, slightly coloured, twinkling a little, dimmed near the horizon
+    { const n = 3200, p = new Float32Array(n * 3), a = new Float32Array(n * 3); let sd = 4242; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < n; i++) { const th = r() * Math.PI * 2, ph = Math.acos(1 - r() * 1.05); p[i * 3] = Math.sin(ph) * Math.cos(th) * 8500; p[i * 3 + 1] = Math.cos(ph) * 8500; p[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * 8500;
+        const m = Math.pow(r(), 5); a[i * 3] = .6 + m * 3.4; a[i * 3 + 1] = .18 + m * .82; a[i * 3 + 2] = r(); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('star', new THREE.BufferAttribute(a, 3));
+      this.starU = { uOp: { value: 0 }, uTime: shared.uTime };
+      this.stars = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: this.starU, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+        vertexShader: `attribute vec3 star; uniform float uTime; varying float vB; varying vec3 vC;
+          void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = star.x * 1.3;
+            float tw = .8 + .2 * sin(uTime * (2. + star.z * 5.) + star.z * 40.);
+            vB = star.y * tw * smoothstep(-200., 1600., position.y); vC = mix(vec3(.75, .85, 1.), vec3(1., .86, .7), star.z); }`,
+        fragmentShader: `uniform float uOp; varying float vB; varying vec3 vC; void main(){ vec2 q = gl_PointCoord - .5; float d = dot(q, q); float a = exp(-d * 18.); gl_FragColor = vec4(vC * a * vB * uOp, 1.); }` }));
+      this.stars.frustumCulled = false; scene.add(this.stars); }
+    // the moon: a lit disc with darker seas and a soft halo
+    this.moonU = { uOp: { value: 0 } };
+    this.moon = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), new THREE.ShaderMaterial({ uniforms: this.moonU, transparent: true, depthWrite: false, fog: false,
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: `uniform float uOp; varying vec2 vU;
+        float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float nn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hh(i), hh(i+vec2(1,0)), f.x), mix(hh(i+vec2(0,1)), hh(i+vec2(1,1)), f.x), f.y); }
+        void main(){ float r = length(vU) * 3.2; vec3 c = vec3(0.); float a = 0.;
+          if (r < 1.) { vec2 q = vU * 3.2; float z = sqrt(1. - r * r), seas = smoothstep(.45, .7, nn(q * 2.2 + 3.) * .6 + nn(q * 5.) * .4), crat = nn(q * 14.) * .15;
+            c = vec3(1., .98, .92) * (1. - seas * .32 - crat) * (.55 + .45 * z); a = smoothstep(1., .97, r); }
+          float halo = exp(-max(r - 1., 0.) * 2.2) * .22 * step(1., r); c += vec3(.75, .8, .95) * halo; a = max(a, halo);
+          gl_FragColor = vec4(c * uOp, a * uOp); }` }));
+    scene.add(this.moon);
     // rain: GPU-animated streaks that wrap around the camera
     { const n = 9000, p = new Float32Array(n * 6), s = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) { const x = Math.random() * 80, y = Math.random() * 40, z = Math.random() * 80, sp = .8 + Math.random() * .4; p.set([x, y, z, x, y, z], i * 6); s[i * 2] = 0; s[i * 2 + 1] = 1; void sp; }
@@ -134,8 +192,8 @@ export class Atmosphere {
     const day = THREE.MathUtils.smoothstep(this.sunDir.y, -.12, .12), golden = 1 - THREE.MathUtils.smoothstep(this.sunDir.y, .02, .35);
     const night = 1 - day; shared.uNight.value = THREE.MathUtils.smoothstep(night, .3, .95) + C.cloud * .25 * golden * day;
     const u = this.sky.material.uniforms;
-    u.turbidity.value = C.turb; u.rayleigh.value = 1.95 + C.cloud * .5 - (C.turb > 9 ? 1.1 : 0); u.mieCoefficient.value = .0028 + C.turb * .0005;   // clear days: a deeper blue overhead, less milky haze at the horizon u.mieDirectionalG.value = .82;
-    u.sunPosition.value.copy(this.sunDir).multiplyScalar(1000);
+    u.turbidity.value = C.turb; u.rayleigh.value = 2.4 + C.cloud * .4 - (C.turb > 9 ? 1.3 : 0); u.mieCoefficient.value = .0016 + C.turb * .00045; u.mieDirectionalG.value = .86;   // clear days: a deeper blue overhead, less milky haze at the horizon u.mieDirectionalG.value = .82;
+    u.sunPosition.value.copy(this.sunDir).multiplyScalar(1000); u.uSunD.value.copy(this.sunDir); u.uCloud.value = C.cloud;
     Object.assign(this.envSky.material.uniforms.sunPosition.value, u.sunPosition.value);
     for (const kk of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) this.envSky.material.uniforms[kk].value = u[kk].value;
     // light colours
@@ -166,8 +224,8 @@ export class Atmosphere {
     this.cloudU.uSunCol.value.copy(sunCol).multiplyScalar(day * (.5 + .9 * C.sun) + .04);
     this.cloudU.uAmb.value.copy(skyCol).multiplyScalar(day * .85 + .05);
     this.clouds.position.copy(camPos); this.stars.position.copy(camPos); this.sky.position.copy(camPos); this.cloudU.uCam.value.copy(camPos);
-    this.stars.material.opacity = THREE.MathUtils.smoothstep(night, .5, 1) * (1 - C.cloud);
-    this.moon.position.copy(camPos).addScaledVector(moonDir, 8000); this.moon.lookAt(camPos); this.moon.material.opacity = night * (1 - C.cloud * .9);
+    this.starU.uOp.value = THREE.MathUtils.smoothstep(night, .45, 1) * (1 - C.cloud) * 1.15;
+    this.moon.position.copy(camPos).addScaledVector(moonDir, 8000); this.moon.lookAt(camPos); this.moonU.uOp.value = THREE.MathUtils.smoothstep(night, .2, .8) * (1 - C.cloud * .9);
     // rain
     this.rainU.uTime.value += dt; this.rainU.uCam.value.copy(camPos); this.rainU.uAmt.value = C.rain;
     this.rainU.uCol.value.setRGB(.6, .65, .7).multiplyScalar(.35 + day * .65);

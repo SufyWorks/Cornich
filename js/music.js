@@ -32,9 +32,9 @@ export function makeMusic(Sound) {
   }
   const api = {
     // 0: countdown (pad and hats), 1: racing, 2: the closing stretch
-    start() { if (!boot()) return; if (on) return; on = true; level = 0; lift = 0; step = 0; next = ctx.currentTime + .05; out.gain.setTargetAtTime(.32, ctx.currentTime, .4); filt.frequency.setTargetAtTime(700, ctx.currentTime, .2); timer = setInterval(schedule, 40); },
+    start() { if (!boot()) return; if (on) return; on = true; Sound.duckMusic && Sound.duckMusic(true); level = 0; lift = 0; step = 0; next = ctx.currentTime + .05; out.gain.setTargetAtTime(.32, ctx.currentTime, .4); filt.frequency.setTargetAtTime(700, ctx.currentTime, .2); timer = setInterval(schedule, 40); },
     set(l) { if (!on) return; level = l; filt.frequency.setTargetAtTime(l >= 2 ? 5200 : l >= 1 ? 2600 : 700, ctx.currentTime, .3); if (l >= 2) lift = 1; },
-    stop(sting) { if (!on) return; on = false; clearInterval(timer); const t = ctx.currentTime; out.gain.setTargetAtTime(0, t + (sting ? .9 : .05), sting ? .5 : .15);
+    stop(sting) { if (!on) return; on = false; Sound.duckMusic && Sound.duckMusic(false); clearInterval(timer); const t = ctx.currentTime; out.gain.setTargetAtTime(0, t + (sting ? .9 : .05), sting ? .5 : .15);
       if (sting) { filt.frequency.setTargetAtTime(6000, t, .05); kick(t + .02); for (const m of [57, 60, 64, 69, 72]) tone(t + .02, 'sawtooth', m, 1.6, .05, filt, (Math.random() - .5) * 14); hit(t + .02, 'highpass', 5000, .9, .22, .5); } },
     get playing() { return on; },
   };

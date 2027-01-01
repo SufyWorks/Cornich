@@ -1,0 +1,18 @@
+// Start every file the loading screen needs at once, the moment the page opens. The loaders still run one after
+// another (each step needs the last), but now they find their file already downloaded or on its way, instead of
+// asking for it only when their turn comes. Same files, same quality: only the waiting changes.
+// Text and JSON files are kept here and handed to fetch(); images warm the browser's cache.
+const TXT = ['data/car_hatch.b64.txt','data/env.b64.txt','data/trees.b64.txt','sfx/pack.b64.txt','tex/hdr/day.b64.txt','tex/hdr/dusk.b64.txt','tex/hdr/night.b64.txt','tex/scan/trees.json'];
+const IMG_CORS = ['tex/asphalt_c.jpg','tex/asphalt_n.jpg','tex/boards_c.jpg','tex/boards_n.jpg','tex/bricks_c.jpg','tex/bricks_n.jpg','tex/concrete_c.jpg','tex/concrete_n.jpg','tex/dirt_c.jpg','tex/dirt_n.jpg','tex/facade_c.jpg','tex/facade_n.webp','tex/forest_c.jpg','tex/forest_n.jpg','tex/grass_c.jpg','tex/grass_n.jpg','tex/ground_c.jpg','tex/ground_n.jpg','tex/pavers_c.jpg','tex/pavers_n.jpg','tex/plaster_c.jpg','tex/plaster_n.jpg','tex/rock_c.jpg','tex/rock_n.jpg','tex/rooftile_c.jpg','tex/rooftile_n.jpg','tex/sand_c.jpg','tex/sand_n.jpg','tex/sandstone_c.jpg','tex/sandstone_n.jpg','tex/scan/fir_tree_01_0_c.webp','tex/scan/fir_tree_01_0_n.webp','tex/scan/fir_tree_01_1_c.webp','tex/scan/fir_tree_01_1_n.webp','tex/scan/grass_tufts.webp','tex/scan/island_tree_01_c.webp','tex/scan/island_tree_01_n.webp','tex/scan/island_tree_02_c.webp','tex/scan/island_tree_02_n.webp','tex/scan/island_tree_03_c.webp','tex/scan/island_tree_03_n.webp','tex/scan/shrub_02_c.webp','tex/scan/shrub_02_n.webp','tex/tree/oak_bark_color.jpg','tex/tree/oak_bark_normal.jpg','tex/tree/oak_leaf.webp','tex/tree/pine_bark_color.jpg','tex/tree/pine_bark_normal.jpg','tex/tree/pine_leaf.webp','tex/village/cobble_c.jpg','tex/village/cobble_n.jpg','tex/village/cobble_r.jpg','tex/village/plaster_c.jpg','tex/village/plaster_n.jpg','tex/village/plaster_r.jpg','tex/village/roof_c.jpg','tex/village/roof_n.jpg','tex/village/roof_r.jpg','tex/village/rustic_c.jpg','tex/village/rustic_n.jpg','tex/village/rustic_r.jpg','tex/village/stone_c.jpg','tex/village/stone_n.jpg','tex/village/stone_r.jpg','tex/village/wood_c.jpg','tex/village/wood_n.jpg','tex/village/wood_r.jpg'];   // loaded later by three.js loaders (crossOrigin anonymous)
+const IMG_PLAIN = ['tex/wall/brickred_c.jpg','tex/wall/brickred_n.jpg','tex/wall/brickred_r.jpg','tex/wall/brickwhite_c.jpg','tex/wall/brickwhite_n.jpg','tex/wall/brickwhite_r.jpg','tex/wall/concrete_c.jpg','tex/wall/concrete_n.jpg','tex/wall/concrete_r.jpg','tex/wall/oak_c.jpg','tex/wall/oak_n.jpg','tex/wall/oak_r.jpg','tex/wall/plaster_c.jpg','tex/wall/plaster_n.jpg','tex/wall/plaster_r.jpg','tex/wall/stone_c.jpg','tex/wall/stone_n.jpg','tex/wall/stone_r.jpg'];  // loaded later by plain Image() in buildings.js
+const PF = new Map(), keep = [], _fetch = window.fetch.bind(window);
+for (const u of TXT) { const p = _fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }); p.catch(() => PF.delete(u)); PF.set(u, p); }
+for (const [list, cors] of [[IMG_CORS, true], [IMG_PLAIN, false]]) for (const u of list) { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.decoding = 'async'; im.src = u; keep.push(im); }
+window.fetch = (u, o) => {
+  const p = typeof u === 'string' && PF.get(u);
+  if (!p) return _fetch(u, o);
+  PF.delete(u);   // hand it over once, then let it go
+  return p.then(b => new Response(b), () => _fetch(u, o));
+};
+// drop the image handles once the game has loaded; the textures are on the GPU by then
+export function releasePrefetch() { keep.length = 0; }

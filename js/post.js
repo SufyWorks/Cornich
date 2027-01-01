@@ -82,7 +82,9 @@ export function makeAtmosPass(composer, camera) {
             if (shadowOn > .5) { vec4 sc = shadowMat * vec4(p, 1.); sc.xyz /= sc.w; if (sc.x > 0. && sc.x < 1. && sc.y > 0. && sc.y < 1. && sc.z < 1.) lit = step(sc.z - .0015, unpackRGBAToDepth(texture2D(shadowMap, sc.xy))); }
             S += rho * lit * T * dt; T *= exp(-rho * dt * .35);
           }
-          col = col * mix(1., T, .45) + sunCol * ph * S * 3.2 + ambCol * (1. - T) * .15;
+          // the sky shader already carries its own air; over the sky only a little height fog near the horizon
+          float fk = d >= .99999 ? .5 * (1. - smoothstep(.0, .22, rd.y)) : 1.;
+          col = mix(col, col * mix(1., T, .45) + sunCol * ph * S * 3.2 + ambCol * (1. - T) * .15, fk);
         }
         // a single NaN or infinite pixel (a razor-sharp highlight) would be smeared into black blocks by the bloom: clean it here
         if (!(col.r >= 0. && col.r < 6e4)) col.r = 0.; if (!(col.g >= 0. && col.g < 6e4)) col.g = 0.; if (!(col.b >= 0. && col.b < 6e4)) col.b = 0.;
